@@ -228,6 +228,10 @@ public final class MainActivity extends Activity implements RadioService.Ui {
                 // TV mode is never switched on by the device type: only the TV / display role (wizard or setup QR)
                 // or Settings > Screen opens it. Nothing joins (or asks for permissions) before the wizard is done.
                 if (!prefs.setupDone()) return;
+                if (prefs.walkie()) { // Walkie: its page joins its one channel by itself when opened again
+                    prefs.setExitSlots("");
+                    return;
+                }
                 // Left with Exit while on air: ask first.
                 if (service.engine() == null && service.compat() == null && prefs.exitSlots().length() > 0) {
                     askReconnect();
@@ -442,6 +446,8 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             }
         });
 
+        addConferencePart();
+        confBar = ConferenceBar.attach(this, 4);
         onJoinState("Not on a channel", false);
         renderSlots();
         firstStartWizard();
@@ -544,10 +550,13 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         super.onResume();
         meshBannerUi.removeCallbacks(meshBannerTick);
         meshBannerUi.post(meshBannerTick);
+        handler.removeCallbacks(confTick);
+        handler.post(confTick);
         if (MeshRadio.iconOn()) MeshRadio.ensure(this); // a remembered node login: the title bar signal icon
         anchorWatch = AnchorButton.watch(this);
         screenTimeoutHint();
-        if (wantMapHome() != mapHome || (wantMapHome() && commander()) != builtCommander) {
+        if (wantMapHome() != mapHome || (wantMapHome() && commander()) != builtCommander
+                || (prefs.conferenceOn() && !prefs.walkie()) != builtConference) {
             recreate(); // the role or home screen changed in Settings: the new layout at once, no restart
             return;
         }
@@ -583,6 +592,12 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             if ((service == null || (service.engine() == null && service.compat() == null))
                     && prefs.channel(Prefs.SLOT_A).length() > 0) requestJoin();
             startActivity(new Intent(this, IntercomActivity.class));
+        }
+        // Walkie mode: its one page sits on top and keeps its one channel on air; this screen stays underneath.
+        if (prefs.walkie() && prefs.setupDone() && !walkieHeld()) {
+            int ws = prefs.walkieSlot();
+            if (slot != ws) selectSlot(ws);
+            startActivity(new Intent(this, WalkieActivity.class).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
         }
         if (contactsPanel != null) {
             contactsPanel.start();
@@ -1133,6 +1148,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     @Override
     protected void onPause() {
         meshBannerUi.removeCallbacks(meshBannerTick);
+        handler.removeCallbacks(confTick);
         AnchorButton.unwatch(this, anchorWatch);
         anchorWatch = null;
         if (RadioService.locationAsk == homeLocationAsk) RadioService.locationAsk = null;
@@ -1712,7 +1728,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
      * rather than leaving the phone on Public. Asked once per talk group.
      */
     private void offerOpenManet() {
-        if (!prefs.setupDone() || !prefs.showOpenManet() || prefs.appMode() == Prefs.MODE_INTERCOM) return;
+        if (!prefs.setupDone() || !prefs.showOpenManet() || prefs.appMode() == Prefs.MODE_INTERCOM || prefs.walkie()) return;
         final String group = prefs.openManetGroup().trim();
         if (group.length() == 0 || slot == Prefs.SLOT_OPENMANET || (omOffer != null && omOffer.isShowing())) return;
         final android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
@@ -2332,7 +2348,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     private void offerMapHomeOnce() {
         final android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
         if (!sp.getBoolean("mapHomeOffer", false) || mapHome || !prefs.setupDone() || prefs.appMode() == Prefs.MODE_INTERCOM
-                || (setupAsk != null && setupAsk.isShowing())) return;
+                || prefs.walkie() || (setupAsk != null && setupAsk.isShowing())) return;
         sp.edit().putBoolean("mapHomeOffer", false).commit();
         setupAsk = new android.app.AlertDialog.Builder(this).setTitle("New: map home")
                 .setMessage("The map home (map, PTT and the main buttons) is now the default screen. The radio buttons home "
@@ -2661,36 +2677,41 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     /** Exit: off air, background service stopped, every screen closed. Rejoin on start still applies next time. */
     private void confirmExit() {
-        RadioService rs = RadioService.instance();
-        if (rs != null && rs.engine() != null && Contacts.get(this).onlineCount() > 0 && !prefs.radioSilent()) {
-            exitWithNotice(rs);
-            return;
-        }
-        exitPlain();
+        confirmExit(this);
     }
 
-    private void doExit() {
+    /** Exit (off air and close), telling the channel first when others are on it. Also from Walkie mode's screens. */
+    static void confirmExit(final Activity a) {
+        RadioService rs = RadioService.instance();
+        if (rs != null && rs.engine() != null && Contacts.get(a).onlineCount() > 0 && !new Prefs(a).radioSilent()) {
+            exitWithNotice(a, rs);
+            return;
+        }
+        exitPlain(a);
+    }
+
+    static void doExit(Activity a) {
         RadioService s = RadioService.instance();
         boolean onAir = s != null && (s.engine() != null || s.compat() != null);
-        prefs.setExitSlots(onAir ? s.slotsOnAir() : "");
+        new Prefs(a).setExitSlots(onAir ? s.slotsOnAir() : "");
         startupRejoinDone = false; // the next open asks, even if Android keeps this process
         if (s != null) s.stopEverything();
-        finishAffinity();
+        a.finishAffinity();
     }
 
     /** Others are on the channel: tell them this is planned (and when back), so nobody worries. */
-    private void exitWithNotice(final RadioService rs) {
-        float d = getResources().getDisplayMetrics().density;
-        LinearLayout box = new LinearLayout(this);
+    private static void exitWithNotice(final Activity a, final RadioService rs) {
+        float d = a.getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         int p = (int) (16 * d);
         box.setPadding(p, (int) (8 * d), p, 0);
-        TextView t = new TextView(this);
+        TextView t = new TextView(a);
         t.setText("Others are on the channel. Let them know you are going offline, so nobody gets a lost contact "
                 + "warning for you?");
         box.addView(t);
         final AlertDialog[] dlg = new AlertDialog[1];
-        Button planned = new Button(this);
+        Button planned = new Button(a);
         planned.setAllCaps(false);
         planned.setText("Going offline as planned");
         planned.setTextSize(18);
@@ -2698,19 +2719,19 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             @Override
             public void onClick(View v) {
                 dlg[0].dismiss();
-                sayOfflineAndExit(rs, 0);
+                sayOfflineAndExit(a, rs, 0);
             }
         });
         LinearLayout.LayoutParams big = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (int) (64 * d));
         big.topMargin = (int) (10 * d);
         box.addView(planned, big);
-        TextView back = new TextView(this);
+        TextView back = new TextView(a);
         back.setText("Or say when you will be back:");
         back.setPadding(0, (int) (10 * d), 0, 0);
         box.addView(back);
-        LinearLayout row = new LinearLayout(this);
+        LinearLayout row = new LinearLayout(a);
         for (final int h : new int[]{1, 4, 8, 12, 24}) {
-            Button b = new Button(this);
+            Button b = new Button(a);
             b.setAllCaps(false);
             b.setText(h + " h");
             b.setTextSize(14);
@@ -2718,43 +2739,43 @@ public final class MainActivity extends Activity implements RadioService.Ui {
                 @Override
                 public void onClick(View v) {
                     dlg[0].dismiss();
-                    sayOfflineAndExit(rs, System.currentTimeMillis() + h * 3600000L);
+                    sayOfflineAndExit(a, rs, System.currentTimeMillis() + h * 3600000L);
                 }
             });
             row.addView(b, new LinearLayout.LayoutParams(0, (int) (48 * d), 1));
         }
         box.addView(row);
-        dlg[0] = new AlertDialog.Builder(this).setTitle("Exit").setView(box)
+        dlg[0] = new AlertDialog.Builder(a).setTitle("Exit").setView(box)
                 .setNeutralButton("Exit without notice", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface di, int w) {
-                        doExit();
+                        doExit(a);
                     }
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void sayOfflineAndExit(RadioService rs, long backAt) {
+    private static void sayOfflineAndExit(final Activity a, RadioService rs, long backAt) {
         boolean sent = rs.sayGoingOffline(backAt);
-        Toast.makeText(this, sent ? "Told the channel you are offline as planned" : "Could not tell the channel", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, sent ? "Told the channel you are offline as planned" : "Could not tell the channel", Toast.LENGTH_SHORT).show();
         // A moment for the message to go out (it is repeated for loss) before going off air.
-        handler.postDelayed(new Runnable() {
+        new Handler().postDelayed(new Runnable() {
             @Override
             public void run() {
-                doExit();
+                doExit(a);
             }
         }, sent ? 1500 : 0);
     }
 
-    private void exitPlain() {
-        new AlertDialog.Builder(this)
+    private static void exitPlain(final Activity a) {
+        new AlertDialog.Builder(a)
                 .setTitle("Exit")
                 .setMessage("Go off air and close the app? Nothing will be heard or received until it is opened again.")
                 .setPositiveButton("Exit", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        doExit();
+                        doExit(a);
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -2910,7 +2931,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             float d = getResources().getDisplayMetrics().density;
             meshBanner = new TextView(this);
             meshBanner.setTextColor(0xffffffff);
-            meshBanner.setBackgroundColor(0xe0b71c1c);
+            meshBanner.setBackgroundColor(0xffb71c1c); // opaque: the HaLow bar sits underneath
             meshBanner.setTextSize(15);
             meshBanner.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
             meshBanner.setOnClickListener(new View.OnClickListener() {
@@ -3430,15 +3451,42 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     /** Before the mode choice: what DRYAD sheets are for, and what Simple modes give up. */
     private void wizardAboutModes() {
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        String[][] modes = {
+                {"Walkie (simplest)", "One page: a map, a big round push-to-talk button, and Status, Share location, Add POI and "
+                        + "Chat around it. One channel. YCC or TAK. Like a walkie-talkie with a map."},
+                {"Simple", "One private key for your group, plus Public and the Cloud group. Quick buttons that suit your "
+                        + "group type (Scouts, Staff, 4WD, convoy, camping) and the full map. No DRYAD sheets to manage."},
+                {"Advanced", "Channels A to H, listening to several at once, DRYAD sheets (encryption, secure messages, "
+                        + "channel names), Pigpen and Enigma, and every tool and setting."}};
+        for (int i = 0; i < modes.length; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0, (int) (6 * d), 0, (int) (6 * d));
+            row.addView(new ModePicture(this, i), new LinearLayout.LayoutParams((int) (54 * d), (int) (86 * d)));
+            TextView t = new TextView(this);
+            android.text.SpannableString s = new android.text.SpannableString(modes[i][0] + "\n" + modes[i][1]);
+            s.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, modes[i][0].length(), 0);
+            s.setSpan(new android.text.style.ForegroundColorSpan(0xfff0c75e), 0, modes[i][0].length(), 0);
+            t.setText(s);
+            t.setTextSize(14);
+            t.setPadding((int) (12 * d), 0, 0, 0);
+            row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            box.addView(row);
+        }
+        TextView end = new TextView(this);
+        end.setText("You can switch any time: Walkie's Settings > Advanced modes, or Settings > Me > Group type.");
+        end.setTextSize(12);
+        end.setTextColor(0xff99aabb);
+        end.setPadding(0, (int) (6 * d), 0, 0);
+        box.addView(end);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(box);
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Advanced or simple")
-                .setMessage("Simple: one private key for your group, plus Public and the Cloud group. The Simple channels "
-                        + "page has just those keys, the home screen shows Private and Public, and the quick buttons suit "
-                        + "your group type (Scouts, Staff, 4WD, convoy, camping). No DRYAD sheets to manage.\n\n"
-                        + "Advanced: channels A to H, listening to several at once, and DRYAD sheets, used for encryption, "
-                        + "for securing digital and physical messages, and for channel names; once a sheet is made, the app "
-                        + "shares it simply between trusted devices. The Advanced channels page also has Pigpen and Enigma.\n\n"
-                        + "Both keep the full map, and you can switch any time at the top of the Channels page.")
+                .setTitle("Walkie, Simple or Advanced")
+                .setView(pad(sv))
                 .setCancelable(false)
                 .setPositiveButton("Next", new android.content.DialogInterface.OnClickListener() {
                     @Override
@@ -3452,6 +3500,10 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_WALKIE_SCAN) {
+            if (res == RESULT_OK && data != null) walkieScanned(data.getStringExtra(QrScanActivity.EXTRA_RESULT));
+            return;
+        }
         if (req != REQ_SETUP_QR) return;
         if (res == RESULT_OK && prefs.setupDone()) {
             android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
@@ -3672,7 +3724,8 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     private void askBlackScreenOnce() {        if (setupAsk != null && setupAsk.isShowing()) return;
         final android.content.SharedPreferences sp = getSharedPreferences("settings", MODE_PRIVATE);
-        if (!prefs.setupDone() || !sp.getBoolean("permissionsShown", false) || prefs.appMode() == Prefs.MODE_INTERCOM) {
+        if (!prefs.setupDone() || !sp.getBoolean("permissionsShown", false) || prefs.appMode() == Prefs.MODE_INTERCOM
+                || prefs.walkie()) { // Walkie mode: its own page has the Black screen button and settings
             return;
         }
         if (offerWizardSummary()) return; // the black screen question comes after it
@@ -3906,22 +3959,26 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             "Caravan / camping"};
     private boolean profileChosen;
 
-    /** Phone radio: Advanced or Simple, the quick button profile from a list, and "I lead a team". */
+    /** Phone radio: Walkie, Simple or Advanced; for Simple and Advanced the quick button profile and "I lead a team". */
     private void wizardMode() {
         final float d = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         final android.widget.RadioGroup kind = new android.widget.RadioGroup(this);
-        final android.widget.RadioButton adv = new android.widget.RadioButton(this), simple = new android.widget.RadioButton(this);
-        adv.setText("Advanced: channels A to H, DRYAD sheets, every tool");
+        final android.widget.RadioButton walkie = new android.widget.RadioButton(this), adv = new android.widget.RadioButton(this),
+                simple = new android.widget.RadioButton(this);
+        walkie.setText("Walkie: one page, one channel, a big PTT (simplest)");
         simple.setText("Simple: one private key, Public and the Cloud group");
+        adv.setText("Advanced: channels A to H, DRYAD sheets, every tool");
+        walkie.setId(3);
         adv.setId(1);
         simple.setId(2);
-        kind.addView(adv);
+        kind.addView(walkie);
         kind.addView(simple);
-        kind.check(prefs.simple() ? 2 : 1);
+        kind.addView(adv);
+        kind.check(prefs.walkie() ? 3 : prefs.simple() ? 2 : 1);
         box.addView(kind);
-        TextView pl = new TextView(this);
+        final TextView pl = new TextView(this);
         pl.setText("Profile (the quick buttons and map points)");
         pl.setTextColor(0xfff0c75e);
         pl.setPadding(0, (int) (12 * d), 0, 0);
@@ -3937,15 +3994,35 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         lead.setText("I lead a team (Channel array, Report to leaders, Tasks and notes, Calendar and notes)");
         lead.setChecked(prefs.lead());
         box.addView(lead);
+        final Runnable showExtras = new Runnable() {
+            @Override
+            public void run() {
+                int v = kind.getCheckedRadioButtonId() == 3 ? View.GONE : View.VISIBLE; // Walkie: nothing more to choose here
+                pl.setVisibility(v);
+                prof.setVisibility(v);
+                lead.setVisibility(v);
+            }
+        };
+        showExtras.run();
+        kind.setOnCheckedChangeListener(new android.widget.RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.RadioGroup g, int id) {
+                showExtras.run();
+            }
+        });
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(box);
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Advanced or simple, and your profile")
+                .setTitle("Walkie, Simple or Advanced")
                 .setCancelable(false)
                 .setView(pad(sv))
                 .setPositiveButton("Next", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface di, int w) {
+                        if (kind.getCheckedRadioButtonId() == 3) {
+                            wizardWalkie();
+                            return;
+                        }
                         int p = WIZARD_PROFILES[Math.max(0, prof.getSelectedItemPosition())];
                         boolean advanced = kind.getCheckedRadioButtonId() != 2;
                         int mode = Prefs.MODE_ADVANCED;
@@ -3964,6 +4041,256 @@ public final class MainActivity extends Activity implements RadioService.Ui {
                 })
                 .show();
     }
+    // ---- Walkie mode's part of the wizard: YCC or TAK (Burst or Live for YCC), then the one channel ----
+
+    private static final int REQ_WALKIE_SCAN = 4;
+
+    private void wizardWalkie() {
+        walkieWizard = true;
+        applyMode(this, Prefs.MODE_WALKIE);
+        final android.widget.RadioGroup g = new android.widget.RadioGroup(this);
+        String[] names = {"YCC with burst voice (recommended): each press is sent as one clip when you let go",
+                "YCC with live voice: heard as you speak",
+                "TAK: the OpenMANET / TAK Vx talk group, TAK contacts and chat (NOT encrypted)"};
+        for (int i = 0; i < names.length; i++) {
+            android.widget.RadioButton r = new android.widget.RadioButton(this);
+            r.setId(10 + i);
+            r.setText(names[i]);
+            r.setPadding(r.getPaddingLeft(), (int) (6 * getResources().getDisplayMetrics().density), 0, (int) (6 * getResources().getDisplayMetrics().density));
+            g.addView(r);
+        }
+        g.check(prefs.walkieTak() ? 12 : prefs.hasBurstChoice() && !prefs.burstVoice() ? 11 : 10);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("YCC or TAK")
+                .setMessage("YCC: encrypted voice, positions and chat with other YCC phones. TAK: works with OpenMANET "
+                        + "Comms and TAK on the same mesh. Change it later in Walkie's Settings.")
+                .setView(pad(g))
+                .setCancelable(false)
+                .setPositiveButton("Next", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int w) {
+                        int id = g.getCheckedRadioButtonId();
+                        WalkieActivity.applyKind(MainActivity.this, id == 12, id == 12 ? null : id == 10);
+                        wizardWalkieKey();
+                    }
+                })
+                .show();
+    }
+
+    private android.app.AlertDialog walkieKeyDialog;
+
+    private void wizardWalkieKey() {
+        final EditText key = new EditText(this);
+        key.setSingleLine(true);
+        key.setHint("e.g. three or four random words");
+        key.setText(prefs.channel(Prefs.SLOT_A));
+        final boolean tak = prefs.walkieTak();
+        walkieKeyDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("Your channel")
+                .setMessage("Everyone in your group uses the same channel key (type it, or scan its QR code from another "
+                        + "phone). It is the password for your channel: make it long and hard to guess. Make one picks a "
+                        + "strong random key." + (tak ? "\n\nTAK mode talks on the TAK talk group; this key is for YCC "
+                        + "phones' positions and can be left empty." : ""))
+                .setView(pad(key))
+                .setCancelable(false)
+                .setPositiveButton("Done", null)
+                .setNeutralButton("Make one", null)
+                .setNegativeButton("Scan QR", null)
+                .create();
+        final android.app.AlertDialog dlg = walkieKeyDialog;
+        dlg.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface di) {
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        key.setText(randomKey());
+                    }
+                });
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivityForResult(new Intent(MainActivity.this, QrScanActivity.class)
+                                .putExtra(QrScanActivity.EXTRA_ANY_TEXT, true), REQ_WALKIE_SCAN);
+                    }
+                });
+                dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String k = key.getText().toString().trim();
+                        if (k.length() < 8 && !(tak && k.length() == 0)) {
+                            Toast.makeText(MainActivity.this, "At least 8 characters (longer is safer)", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        prefs.setChannel(Prefs.SLOT_A, k);
+                        dlg.dismiss();
+                        wizardWalkieRelay();
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    /** The scanner's answer for the Walkie channel step: a channel QR fills the key, a setup QR sets everything. */
+    private void walkieScanned(String t) {
+        if (t == null) return;
+        if (t.startsWith(CHANNEL_QR_PREFIX)) {
+            String[] f = t.substring(CHANNEL_QR_PREFIX.length()).split("\\|", 2);
+            if (f.length == 2 && f[1].length() > 0) {
+                prefs.setChannel(Prefs.SLOT_A, f[1]);
+                if (walkieKeyDialog != null) walkieKeyDialog.dismiss();
+                Toast.makeText(this, "Channel key set from the QR code", Toast.LENGTH_SHORT).show();
+                walkieWizardDone();
+                return;
+            }
+        }
+        if (SetupQr.is(t)) {
+            if (walkieKeyDialog != null) walkieKeyDialog.dismiss();
+            SetupQr.offer(this, t, new Runnable() {
+                @Override
+                public void run() {
+                    wizardWalkieKey();
+                }
+            }, new Runnable() {
+                @Override
+                public void run() {
+                    walkieWizardDone();
+                }
+            });
+            return;
+        }
+        Toast.makeText(this, "That is not a channel QR code from this app", Toast.LENGTH_LONG).show();
+    }
+
+    /** Walkie: an optional relay server; everything is then sent through it too (for patchy or separate networks). */
+    private void wizardWalkieRelay() {
+        final EditText addr = new EditText(this), key = new EditText(this);
+        addr.setSingleLine(true);
+        addr.setHint("Relay address, e.g. relay.example.org:47100");
+        addr.setText(prefs.vpsServer());
+        key.setSingleLine(true);
+        key.setHint("Relay key");
+        key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(addr);
+        box.addView(key);
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("Relay server (optional)")
+                .setMessage("If your group has a relay server (internet relay / Cloud Server), everything you send also goes "
+                        + "through it, so people on another network or a patchy link still get it. Skip if you don't have one; "
+                        + "it can be set later in Walkie's Settings.")
+                .setView(pad(box))
+                .setCancelable(false)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Skip", null)
+                .create();
+        dlg.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(android.content.DialogInterface di) {
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlg.dismiss();
+                        walkieWizardDone();
+                    }
+                });
+                dlg.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String a = addr.getText().toString().trim(), k = key.getText().toString().trim();
+                        if (k.length() == 0) k = prefs.vpsKey();
+                        if (!a.matches("[^\\s:]+:\\d{1,5}") || k.length() == 0) {
+                            Toast.makeText(MainActivity.this, "Give the address as host:port, and the key (or Skip)", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        prefs.setVps("both", a, k);
+                        dlg.dismiss();
+                        walkieWizardDone();
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    private void walkieWizardDone() {
+        walkieWizard = false;
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("wizardSummary", false).commit();
+        prefs.setSetupDone();
+        WalkieActivity.rejoin = true;
+        if (!showPermissionsOnce() && prefs.walkie()) {
+            startActivity(new Intent(this, WalkieActivity.class));
+        } else if (!prefs.walkie()) {
+            recreate(); // a setup QR code chose another mode
+        }
+    }
+
+    /** Small drawings of the three modes for the wizard: Walkie, Simple, Advanced. */
+    static final class ModePicture extends View {
+        private final int which;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF r = new android.graphics.RectF();
+
+        ModePicture(Context c, int which) {
+            super(c);
+            this.which = which;
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight(), dd = getResources().getDisplayMetrics().density;
+            r.set(2, 2, w - 2, h - 2);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            p.setColor(0xff11161b);
+            c.drawRoundRect(r, 6 * dd, 6 * dd, p);
+            p.setStyle(android.graphics.Paint.Style.STROKE);
+            p.setStrokeWidth(dd);
+            p.setColor(0xff8a96a3);
+            c.drawRoundRect(r, 6 * dd, 6 * dd, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            float in = 5 * dd, top = in + 2, x0 = in + 2, x1 = w - in - 2;
+            float mapB = which == 2 ? h * 0.38f : h * 0.52f;
+            p.setColor(0xffcfd8c8);
+            c.drawRect(x0, top, x1, mapB, p);
+            p.setColor(0xff8fbf8f);
+            c.drawRect(x0 + (x1 - x0) * 0.55f, top + 3 * dd, x1 - 2 * dd, top + (mapB - top) * 0.45f, p);
+            p.setColor(0xff2979ff);
+            c.drawCircle((x0 + x1) / 2, (top + mapB) / 2, 2.5f * dd, p);
+            float y0 = mapB + 3 * dd, y1 = h - in - 2;
+            if (which == 0) { // four tiles and the round PTT
+                float mx = (x0 + x1) / 2, my = (y0 + y1) / 2, g = 1.5f * dd;
+                p.setColor(0xff3a424d);
+                c.drawRect(x0, y0, mx - g, my - g, p);
+                c.drawRect(mx + g, y0, x1, my - g, p);
+                c.drawRect(x0, my + g, mx - g, y1, p);
+                c.drawRect(mx + g, my + g, x1, y1, p);
+                p.setColor(0xff11161b);
+                c.drawCircle(mx, my, (y1 - y0) * 0.36f, p);
+                p.setColor(0xffd83a30);
+                c.drawCircle(mx, my, (y1 - y0) * 0.3f, p);
+            } else if (which == 1) { // a row of quick buttons and a PTT bar
+                p.setColor(0xff3a424d);
+                float bw = (x1 - x0 - 4 * dd) / 3;
+                for (int i = 0; i < 3; i++) c.drawRect(x0 + i * (bw + 2 * dd), y0, x0 + i * (bw + 2 * dd) + bw, y0 + (y1 - y0) * 0.35f, p);
+                p.setColor(0xffd83a30);
+                c.drawRect(x0, y0 + (y1 - y0) * 0.45f, x1, y1, p);
+            } else { // many small buttons
+                p.setColor(0xff3a424d);
+                float bw = (x1 - x0 - 4 * dd) / 3, bh = (y1 - y0 - 8 * dd) / 5;
+                for (int rr = 0; rr < 4; rr++) {
+                    for (int i = 0; i < 3; i++) {
+                        float bx = x0 + i * (bw + 2 * dd), by = y0 + rr * (bh + 2 * dd);
+                        c.drawRect(bx, by, bx + bw, by + bh, p);
+                    }
+                }
+                p.setColor(0xffd83a30);
+                c.drawRect(x0, y1 - bh, x1, y1, p);
+            }
+        }
+    }
+
     /** Voice, then power (Anchored), then the keys (the key steps finish the wizard). */
     private void afterGroup(final boolean advanced) {
         wizardBurst(new Runnable() {
@@ -4023,14 +4350,28 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         AdvancedSetup.offerForRole(this, prefs.role());
     }
 
+    /** A setup step or question is showing here: Walkie mode's page waits until it is answered. */
+    private boolean walkieHeld() {
+        return walkieWizard || (setupAsk != null && setupAsk.isShowing());
+    }
+
+    /** The Walkie part of the setup wizard is running. */
+    private boolean walkieWizard;
+
     /** Sets the mode and what goes with it (quick buttons, recording for the intercom). Also from Settings. */
     static void applyMode(Activity a, int mode) {
         Prefs p = new Prefs(a);
         p.setAppMode(mode);
         org.communitycomms.app.geo.QuickProfiles qp = new org.communitycomms.app.geo.QuickProfiles(a);
-        if (mode >= Prefs.MODE_SCOUTS || mode == Prefs.MODE_INTERCOM) qp.setProfile(Prefs.profileForMode(mode));
+        boolean simple = mode >= Prefs.MODE_SCOUTS && mode <= Prefs.MODE_GENERAL;
+        if (simple || mode == Prefs.MODE_INTERCOM) qp.setProfile(Prefs.profileForMode(mode));
         if (mode == Prefs.MODE_INTERCOM) p.setRecordAllVoice(true); // tap History to hear any call again
-        if (mode >= Prefs.MODE_SCOUTS) p.setShowSlots(p.showPublic(), false); // simple modes: OpenMANET off
+        if (simple) p.setShowSlots(p.showPublic(), false); // simple modes: OpenMANET off
+        if (mode == Prefs.MODE_WALKIE) {
+            WalkieActivity.enter(a); // one channel, real GPS, maps always online
+            WalkieActivity.rejoin = true; // its own listening, recording and relay rules apply from the next join
+        }
+        else if (p.activeSlot() == Prefs.SLOT_OPENMANET && !p.showOpenManet()) p.setActiveSlot(Prefs.SLOT_A);
         IntercomActivity.showFullRadio = false;
     }
 
@@ -4344,7 +4685,84 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         return "RECORD OFFLINE MESSAGE" + (n > 0 ? "\n" + n + " waiting to send" : "");
     }
 
+    // ---- conference call (Simple and Advanced: off by default; Settings > Voice and PTT) ----
+
+    private ConferenceBar confBar;
+    private Button confButton;
+    /** Whether this screen was built with the PTT split for conference calls (a change recreates it). */
+    private boolean builtConference;
+
+    /** With conference calls on: the big PTT gives its lower third to a Start conference call / Leave button. */
+    private void addConferencePart() {
+        builtConference = prefs.conferenceOn() && !prefs.walkie();
+        if (!builtConference || ptt == null || !(ptt.getParent() instanceof android.view.ViewGroup)) return;
+        android.view.ViewGroup parent = (android.view.ViewGroup) ptt.getParent();
+        int at = parent.indexOfChild(ptt);
+        android.view.ViewGroup.LayoutParams lp = ptt.getLayoutParams();
+        parent.removeView(ptt);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(ptt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 2));
+        confButton = new Button(this) {
+            @Override
+            protected void onDraw(android.graphics.Canvas c) {
+                super.onDraw(c);
+                if (!Conference.inCall) {
+                    float s = Math.min(getWidth(), getHeight()) * 0.7f;
+                    Conference.drawLogo(c, getWidth() / 2f, getHeight() / 2f, s, 0xffffffff);
+                }
+            }
+        };
+        confButton.setAllCaps(false);
+        confButton.setContentDescription("Start conference call");
+        confButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (Conference.inCall) Conference.leave(MainActivity.this);
+                else if (Conference.usable(MainActivity.this)) Conference.askStart(MainActivity.this, null);
+                else Toast.makeText(MainActivity.this, "Conference calls need a YCC channel on air (not OM/TAK)", Toast.LENGTH_SHORT).show();
+                renderConference();
+            }
+        });
+        box.addView(confButton, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        parent.addView(box, at, lp);
+        renderConference();
+    }
+
+    private boolean shownInCall;
+
+    /** PTT and the conference button follow the call: Mute / Unmute and Leave while in it. */
+    private void renderConference() {
+        if (confBar != null) confBar.refresh();
+        if (confButton == null) return;
+        boolean call = Conference.inCall;
+        confButton.setText(call ? "Leave call" : "");
+        confButton.getBackground().mutate().setColorFilter(call ? 0xffb71c1c : 0xff1e5631, android.graphics.PorterDuff.Mode.SRC_ATOP);
+        confButton.setTextColor(0xffffffff);
+        confButton.invalidate();
+        if (call) {
+            ptt.setText(Conference.muted ? "MUTED\ntap to talk" : "LIVE\ntap to mute");
+            shownInCall = true;
+        } else if (shownInCall) {
+            shownInCall = false;
+            ptt.setText(pttWord());
+        }
+    }
+
+    private final Runnable confTick = new Runnable() {
+        @Override
+        public void run() {
+            renderConference();
+            handler.postDelayed(this, 1000);
+        }
+    };
+
     private void pttPressed() {
+        if (Conference.inCall) { // in a conference call the PTT mutes and unmutes
+            Conference.toggleMute();
+            renderConference();
+            return;
+        }
         if (prefs.radioSilent()) {
             Toast.makeText(this, "Radio silent: not transmitting. Tap Silent to end it.", Toast.LENGTH_SHORT).show();
             return;
@@ -4370,6 +4788,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     }
 
     private void pttReleased() {
+        if (Conference.inCall) return;
         if (!prefs.latch()) setTransmit(false);
     }
 

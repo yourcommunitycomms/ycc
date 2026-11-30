@@ -481,3 +481,9 @@ Admin QR code text: `YCCADMIN1|host:port|KEY`. Admin packets use the relay's own
 - **Setup code for a user** (a phone setup QR code, `YCCSETUP1|` JSON): `"vps"` relay address,
   `"vkey"` the user's key, `"rmode":"vps"`, `"mrole"` `on` (a site's gateway, on the MANET) or `off`
   (a remote).
+
+
+## Conference call (2026-11-30)
+
+Conference voice is ordinary VOICE_TO with the target callsign `#CONF` (no callsign can be it, so older apps drop it). Phones in the call play it and never record, resend or catch it up. The call is announced with plain chat text: `Conference call started by NAME [conf:ID]`, `NAME joined the conference call [conf:ID]` and `Conference call ended [conf:ID]` (ID = 12 hex digits); the starter's end note ends it for everyone.
+Presence flags byte: bit 4 = in a conference call, bit 5 = muted in it. A join request is a private chat message containing `[conf-invite]`.

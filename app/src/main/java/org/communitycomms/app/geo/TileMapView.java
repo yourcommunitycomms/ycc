@@ -122,10 +122,16 @@ public final class TileMapView extends View {
     private static final double MOVE_MIN_M = 5;
     private final java.util.ArrayDeque<double[]> track = new java.util.ArrayDeque<double[]>();
     private String speedText;
+    private boolean trackFake;
 
     /** Speed for the top right, only after moving more than 5 m in the last minute. */
     private void noteMove(android.location.Location loc) {
         long now = System.currentTimeMillis();
+        boolean fake = FakeGps.isFake(loc);
+        if (fake != trackFake) { // switching between real and fake GPS is a jump, not a speed
+            track.clear();
+            trackFake = fake;
+        }
         double[] last = track.peekLast();
         if (last == null || last[1] != loc.getLatitude() || last[2] != loc.getLongitude()) {
             track.addLast(new double[]{now, loc.getLatitude(), loc.getLongitude()});
@@ -138,7 +144,34 @@ public final class TileMapView extends View {
             return;
         }
         double ms = loc.hasSpeed() && loc.getSpeed() > 0 ? loc.getSpeed() : metres / secs;
+        if (ms > 300) { // over 1000 km/h: a position jump (a bad fix, or fake GPS moved), start again
+            track.clear();
+            track.addLast(new double[]{now, loc.getLatitude(), loc.getLongitude()});
+            speedText = null;
+            return;
+        }
         speedText = Geo.imperial ? Math.round(ms * 2.23694) + " mph" : Math.round(ms * 3.6) + " km/h";
+    }
+
+    /**
+     * Walkie mode: no compass, centre-on-me button or speed of its own (the screen has its own buttons for them).
+     * Off for every other map.
+     */
+    private boolean bare;
+
+    public void setBare(boolean on) {
+        bare = on;
+        invalidate();
+    }
+
+    /** "42 km/h" while moving (more than 5 m in the last minute), or null. */
+    public String speedText() {
+        return speedText;
+    }
+
+    /** Where my position is, {lat, lon}, or null before the first fix. */
+    public double[] me() {
+        return Double.isNaN(meLat) ? null : new double[]{meLat, meLon};
     }
 
     private final Paint mePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -176,7 +209,7 @@ public final class TileMapView extends View {
             return;
         }
         drawCrossBearing(c, d, getHeight() - 10 * d - creditH);
-        if (speedText != null) {
+        if (speedText != null && !bare) {
             float wt = textPaint.measureText(speedText), tx = getWidth() - 12 * d - wt;
             c.drawText(speedText, tx, 86 * d, haloPaint);
             c.drawText(speedText, tx, 86 * d, textPaint);
@@ -562,8 +595,10 @@ public final class TileMapView extends View {
         float d = getResources().getDisplayMetrics().density;
         creditH = trexCredit != null && trexOverlaps(bounds()) ? 13 * d : 0;
         drawMe(c, d);
-        drawCompass(c, d);
-        drawCentreMe(c, d);
+        if (!bare) {
+            drawCompass(c, d);
+            drawCentreMe(c, d);
+        }
         if (scaleY > 0) drawScale(c, d);
         if (rulerOn) drawRuler(c, d);
         drawTrexCredit(c, d);
@@ -1167,6 +1202,7 @@ public final class TileMapView extends View {
 
     /** Taps on the two corner buttons; true if one was hit. */
     private boolean cornerTap(float x, float y) {
+        if (bare) return false;
         float d = getResources().getDisplayMetrics().density;
         float r = 26 * d, cy = 22 * d + 8 * d;
         if (Math.hypot(x - centreMeCx(), y - cy) <= r) {

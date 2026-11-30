@@ -67,6 +67,69 @@ A camera monitor or gateway is then offered its setup (the Reolink wizard, or th
 New installs open on the **map home** with the **General** quick buttons: I have arrived, On my way, Running
 late, I need help now (a map point at you), Delayed, All OK, Call me, Let's meet here, Let's eat here, Car park, Share location until stop.
 ## Group types (first start, Settings > Me, or the top of the Channels page)
+The three kinds, simplest first: **Walkie, Simple, Advanced** (offered in that order everywhere).
+- **Walkie (the simplest).** The whole app on **one page**, like a walkie-talkie with a map. One channel (channel A, or
+  the TAK talk group in TAK mode); Public and the Cloud group are not joined, Fake GPS is off and hidden, and Data
+  control is fixed at Always online so the maps just update.
+  - **Title bar:** the channel's name (Settings > Name shown at the top; never the key), **N here** (tap for who),
+    **Black screen** and the **Settings cog**.
+  - **Map** on top (portrait) or on the left (landscape): everyone on the channel and the map points. Top left: the
+    **compass** (tap: North up / Compass up, the map turns with you) with **your speed** beside it (only while moving),
+    and **Map controls** under it: Map view Street / Satellite / Topo, North up / Compass up, **Set destination** (at
+    the + in the middle of the map, or search a place or street) and Clear destination (distance and direction show
+    bottom left), and **Download maps** (zoom levels and range). Top right **+ / -**; bottom right **Show everyone**
+    (fits the team and you) and **Centre on me**. Tap a person or point for how far, which way and when it was last
+    heard; long-press the map to add a point there.
+  - **A big round PUSH TO TALK** (hold to talk; on by default) with four tiles around it: **Status** (Available,
+    Busy, Away; Busy is Stealth on other phones: no sound, voice saved in Chat), **Location** (share on / off,
+    real GPS only; "Sharing" while on; in TAK mode it turns TAK's own position sharing on or off, after a not-encrypted warning, sending one straight away and showing "Sharing with TAK"), **Add POI** and **Chat** (with an unread count). A line under it says what is
+    happening ("Sam is talking...", "No one here yet").
+  - **Add POI:** nine icons with their names (favourites first, then the most recently used; long-press to
+    favourite), a search box for every other icon, then an optional one-line note and Send. The point goes at you, or
+    at the + if you moved the map, as the same map point message as Advanced. The note screen also sets how long it stays
+    (15 min, 1, 4, 12 or 24 hours, or until removed; it remembers the last choice, 24 hours at first). Tap a point on the map
+    for its note, who added it and how long is left, with **Delete** (removes it from everyone's map, after a confirm).
+  - **Settings (one page):** callsign (greyed when a setup QR locked it); the channel key (type it, Scan QR, Show my
+    QR) and the name shown at the top; **YCC** (Burst or Live voice) or **TAK** (live voice on the OpenMANET / TAK Vx
+    talk group with its presets, callsign beacons, TAK contacts and chat, TAK map points; More TAK settings opens the
+    OM/TAK page); cache / update server (Server address with Local server / GitHub, Maps cache, Check for updates and
+    Install); PTT button (big round PTT on / off, a hardware button learnt by pressing it, Bluetooth / USB PTT); floating
+    PTT on / off; units Metric / Imperial; screen Portrait / Landscape / Auto; black screen settings and wake for
+    voice; and at the very bottom **Advanced modes...** (Simple or Advanced), behind a PIN when a setup QR code set one.
+  - Hardware and Bluetooth PTT buttons work as everywhere else; Back leaves the app running on air.
+  - **Exit app** (off air and close) is at the top of Walkie Settings and under the Status choices (the Status tile or
+    the small status box): the usual Exit, offering "Going offline as planned" or back in 1 to 24 h when others are on
+    the channel. Opening the app again goes straight back on the channel.
+  - **PTT mode** (Settings > PTT button): **Hold to talk** (default) or **Tap to start / tap to end** for the on-screen,
+    hardware, Bluetooth and floating PTT. In tap mode the button says TAP TO TALK / ON AIR, the title bar turns red, the
+    line under the button counts down, and talking stops by itself after 30 s, 1, 2 or 5 min (default 1 min).
+  - **Relay server** (Settings, the wizard, a setup QR code or the server's Phone setup page): an internet relay
+    (Cloud Server) address and key. With one set, Walkie sends **everything** (voice, burst clips, chat, map points,
+    status, location) through the relay as well as the network here, and hears both (repeats are dropped), so people on
+    a patchy link or another network still get it. "N here · relay" / "relay off" in the title bar shows whether it is
+    connected; without it Walkie works as before. Every call is kept as a recording, so missed recordings and messages
+    come back through catch-up.
+  - **Shrink arrow** on the edge of the PTT panel: shrinks it to a small PTT, a status box in its colour (Available
+    green, Busy amber, Away grey; tap to change) and a Chat box (red with the unread count), so the map gets nearly
+    the whole screen; the arrow grows it back. Remembered across restarts; sideways it becomes a narrow strip on the right.
+  - **Conference call** (Settings > PTT button, on by default in Walkie): the big round button splits, the top two
+    thirds PTT and the lower third a conference logo (three linked people). Tapping it warns first, then starts a live
+    call: everyone on the channel gets a bar with **Join** and **Hide**; in the call the microphone is open, the top of
+    the button is **Mute / Unmute** (hardware and Bluetooth PTT too) and the lower third is **Leave**. It is never
+    recorded, saved or caught up, and phones not in the call do not play it (older apps drop it). Chat only notes
+    "Conference call started by X", "X joined the conference call" and "Conference call ended"; it ends for everyone
+    when the person who started it leaves. Goes through the relay too when one is set. Not in TAK mode (half duplex).
+    Simple and Advanced have the same switch in Settings > Voice and PTT (off by default): the PTT gives its lower third
+    to the conference button. Setup QR / Phone setup field "conf".
+    While in a call the bar at the top shows **Mute / Unmute**, **People** and **Leave**. People lists everyone heard on
+    the channel as in the call (muted) or not in the call (presence flags), with a message button next to each person
+    not in it that sends them a ready-made "Please join the conference call" message (it also brings back their join bar
+    if they had hidden it).
+  - **Audio** (Walkie Settings, and Settings > Voice and PTT): opens the Audio page to choose the ringer (now the
+    loudspeaker by default), microphone and sound output over the phone's own choice.
+  - **Set up:** the wizard (Phone radio > Walkie, then YCC or TAK, then the channel key or its QR), a setup QR code or
+    a ready-made APK from the server (group type Walkie, Walkie: YCC or TAK, Walkie: PIN for Advanced modes).
+    Existing phones are not changed by the update.
 - **Advanced:** everything in this guide.
 - **Simple modes: Scouts, Staff, 4WDing, Friends convoy, Caravan / camping.** One private key and the
   public key, no DRYAD, Pigpen or OpenMANET. The home screen shows **Private** (and Public, which can

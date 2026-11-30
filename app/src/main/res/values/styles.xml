@@ -8,6 +8,12 @@
         <item name="android:actionBarStyle">@style/AppActionBar</item>
     </style>
 
+    <!-- Walkie mode's one page: no action bar (it draws its own title bar). -->
+    <style name="AppTheme.Walkie">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
     <style name="AppActionBar" parent="@android:style/Widget.DeviceDefault.ActionBar">
         <item name="android:background">@color/bar</item>
     </style>

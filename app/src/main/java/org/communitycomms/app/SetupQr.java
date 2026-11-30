@@ -30,7 +30,7 @@ public final class SetupQr {
     /** Options for a setup code made on this phone (Settings > Phone setup QR code). */
     static final class Extras {
         boolean channelA;
-        String role = "", group = "", call = "";
+        String role = "", group = "", call = "", walkiePin = "";
         boolean lead, nameLock, anchored, features = true;
     }
 
@@ -76,6 +76,10 @@ public final class SetupQr {
             o.put("burst", p.burstVoice() ? 1 : 0); // the group's voice mode
             put(o, "role", x.role);
             put(o, "group", x.group);
+            if ("walkie".equals(x.group)) { // Walkie mode: YCC or TAK, and the PIN for its Advanced modes link
+                o.put("wtak", p.walkieTak() ? 1 : 0);
+                put(o, "walkiePin", x.walkiePin);
+            }
             if (x.lead) o.put("lead", 1);
             if (x.call != null && x.call.trim().length() > 0) {
                 o.put("call", x.call.trim());
@@ -140,11 +144,16 @@ public final class SetupQr {
         for (int i = 0; i < Prefs.ROLE_NAMES.length; i++) roleNames[i + 1] = "Role: " + Prefs.ROLE_NAMES[i];
         final android.widget.Spinner role = spinner(a, roleNames);
         box.addView(role);
-        final String[] groupNames = new String[Prefs.MODE_NAMES.length + 1];
+        final String[] groupNames = new String[Prefs.MODE_ORDER.length + 1]; // Walkie, Simple types, Advanced, Intercom
         groupNames[0] = "Group type: leave it to the device";
-        for (int i = 0; i < Prefs.MODE_NAMES.length; i++) groupNames[i + 1] = "Group type: " + Prefs.MODE_NAMES[i];
+        for (int i = 0; i < Prefs.MODE_ORDER.length; i++) groupNames[i + 1] = "Group type: " + Prefs.MODE_NAMES[Prefs.MODE_ORDER[i]];
         final android.widget.Spinner group = spinner(a, groupNames);
         box.addView(group);
+        final android.widget.EditText wpin = new android.widget.EditText(a);
+        wpin.setSingleLine(true);
+        wpin.setHint("Walkie: PIN for its Advanced modes link (optional)");
+        wpin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(wpin);
         final android.widget.CheckBox lead = new android.widget.CheckBox(a);
         lead.setText("I lead a team (team tools ticked)");
         box.addView(lead);
@@ -177,7 +186,8 @@ public final class SetupQr {
                         int r = role.getSelectedItemPosition();
                         x.role = r > 0 ? Prefs.ROLE_KEYS[r - 1] : "";
                         int g = group.getSelectedItemPosition();
-                        x.group = g > 0 ? Prefs.GROUP_KEYS[g - 1] : "";
+                        x.group = g > 0 ? Prefs.GROUP_KEYS[Prefs.MODE_ORDER[g - 1]] : "";
+                        x.walkiePin = wpin.getText().toString().trim();
                         x.lead = lead.isChecked();
                         x.call = call.getText().toString();
                         x.nameLock = lock.isChecked();
@@ -223,7 +233,7 @@ public final class SetupQr {
         final String url = o.optString("url").trim();
         final boolean hasLan = url.startsWith("http://") || url.startsWith("https://");
         boolean any = hasLan;
-        for (String k : new String[]{"tunnel", "vps", "pub", "chA", "omg", "home", "menus", "features", "role", "group", "call", "anchored", "lead", "burst", "prof", "cloud", "update", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "data"}) {
+        for (String k : new String[]{"tunnel", "vps", "pub", "chA", "omg", "home", "menus", "features", "role", "group", "call", "anchored", "lead", "burst", "prof", "cloud", "update", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "data", "wtak", "walkiePin", "conf"}) {
             if (o.has(k) && o.optString(k).length() > 0) any = true;
         }
         if (!any) {
@@ -252,6 +262,9 @@ public final class SetupQr {
         if (r >= 0) sb.append("Role: ").append(Prefs.ROLE_NAMES[r]).append('\n');
         int g = java.util.Arrays.asList(Prefs.GROUP_KEYS).indexOf(o.optString("group"));
         if (g >= 0) sb.append("Group type: ").append(Prefs.MODE_NAMES[g]).append('\n');
+        if (o.has("wtak")) sb.append("Walkie: ").append(o.optInt("wtak") == 1 ? "TAK mode" : "YCC mode").append('\n');
+        if (o.optString("walkiePin").length() > 0) sb.append("Walkie: PIN on the Advanced modes link\n");
+        if (o.has("conf")) sb.append("Conference call: ").append(o.optInt("conf") == 1 ? "on" : "off").append('\n');
         if (o.optInt("lead") == 1) sb.append("Team leader tools on\n");
         if (o.optString("call").length() > 0) sb.append("Callsign: ").append(o.optString("call").toUpperCase())
                 .append(o.optBoolean("nameLock") ? " (locked)" : "").append('\n');
@@ -386,11 +399,15 @@ public final class SetupQr {
             RoleDefaults.apply(a, role, false); // the role's defaults first; what the code says below wins
             p.setRole(role);
         }
+        if (o.has("wtak")) p.setWalkieTak(o.optInt("wtak") == 1); // before the mode, which reads it
+        if (o.has("walkiePin")) p.setWalkiePin(o.optString("walkiePin").replaceAll("[^0-9]", ""));
         int g = java.util.Arrays.asList(Prefs.GROUP_KEYS).indexOf(o.optString("group"));
         if (g >= 0 && !Prefs.ROLE_INTERCOM.equals(p.role())) {
             if (g == Prefs.MODE_INTERCOM) p.setRole(Prefs.ROLE_INTERCOM);
             MainActivity.applyMode(a, g);
         }
+        if (o.has("conf")) p.setConferenceOn(o.optInt("conf") == 1); // for the mode the code just set
+        if (p.walkie() && o.has("wtak")) WalkieActivity.applyKind(a, p.walkieTak(), o.has("burst") ? o.optInt("burst") == 1 : null);
         if (o.has("lead")) {
             p.setLead(o.optInt("lead") == 1);
             if (p.lead()) RoleDefaults.turnOnLeadFeatures(p);

@@ -30,6 +30,21 @@ GETTING STARTED
   power saving.
 
 MODES
+- Three kinds, simplest first: Walkie, Simple, Advanced (in that order in the wizard, Settings > Me,
+  the Channels page, setup QR codes and the server's Phone setup page).
+- Walkie mode: the whole app on one page. A map on top (on the left sideways) with a compass button
+  (North up or Compass up) and your speed, map controls (Street, Satellite or Topo, destination,
+  download maps by zoom and range), zoom, Show everyone and Centre on me; a big round push-to-talk
+  button with four tiles around it: Status (Available, Busy, Away), Share location, Add POI (nine
+  favourite or recent icons plus search) and Chat with an unread count. One channel, YCC (burst or
+  live voice) or TAK, no Fake GPS, maps always online. Its own one-page settings, with the way into
+  Simple and Advanced at the bottom, optionally behind a PIN set by a setup QR code.
+- Walkie extras: a relay server (everything also sent through it, for patchy links and other
+  networks), PTT mode hold or tap to start / end with a safety stop, and an arrow that shrinks the
+  PTT panel to a small PTT, status box and Chat box so the map fills the screen.
+- Conference call: a live call everyone on the channel can join (open microphone, mute, leave),
+  never recorded, with a join bar and only start / join / end notes in Chat. The big PTT splits
+  with a conference logo. On in Walkie, off by default in Simple and Advanced.
 - Advanced: the full radio, DRYAD, maps and every tool.
 - Simple modes for Scouts, Staff, 4WDing, Friends convoy and Caravan or camping: one private key plus
   Public, and eight quick buttons made for the activity (map points, messages, share location).

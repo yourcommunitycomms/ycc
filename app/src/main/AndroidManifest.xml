@@ -46,7 +46,7 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Clear all data on an APK stamped by a LAN server: Android is asked to uninstall the app too (the person confirms). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <!-- Android 4.1–4.3 need this to write the app's own folder on external storage; up to Android 9
+    <!-- Android 4.1â€“4.3 need this to write the app's own folder on external storage; up to Android 9
          it is also asked for (only then) when Settings > Tools saves a QR picture to Pictures/YCC. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -152,6 +152,8 @@
         <activity android:name=".NomadActivity" android:exported="false" android:windowSoftInputMode="stateHidden|adjustResize" />
         <activity android:name=".CrashActivity" android:exported="false" android:excludeFromRecents="true" />
         <activity android:name=".IntercomActivity" android:exported="false" />
+        <activity android:name=".WalkieActivity" android:exported="false" android:theme="@style/AppTheme.Walkie" />
+        <activity android:name=".WalkieSettingsActivity" android:exported="false" />
         <activity android:name=".CompassActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AudioActivity" android:exported="false" />
         <activity android:name=".AboutActivity" android:exported="false" />
@@ -192,7 +194,7 @@
             android:exported="true"
             android:label="Data"
             android:launchMode="singleTask">
-            <!-- "Share → Send on Your Community Communications" from the gallery, a screenshot, a file manager. -->
+            <!-- "Share â†’ Send on Your Community Communications" from the gallery, a screenshot, a file manager. -->
             <intent-filter android:label="Send on Your Community Communications">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

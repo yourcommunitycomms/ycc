@@ -154,7 +154,12 @@ every channel (hidden: no home button, no pinned PTT). Settings pages: Me, Chann
 and PTT, Alerts, Screen, Power and batteries, Location and privacy, Network, Security, Data and backups,
 Advanced and Region features (checklist, all off, More… for the obscure ones, an Advanced setup list),
 About and updates. The phone setup QR also carries role, group, lead, call + nameLock, anchored and
-features, and is applied without asking. A Permissions screen (Settings, and once at first start) checks and asks for
+features, and is applied without asking. **Walkie mode** (group "walkie", offered first: Walkie / Simple /
+Advanced) is the whole app on one page: map (compass North up / Compass up with speed, map controls for
+Street / Satellite / Topo, destination and tile download, zoom, show everyone, centre on me) and a big round
+PTT with Status, Share location, Add POI (9 favourite / recent icons + search) and Chat tiles; one channel,
+YCC (burst / live) or TAK (setup field "wtak"), no Fake GPS, data Always online, a one-page settings screen
+with "Advanced modes…" at the bottom behind an optional PIN (setup field "walkiePin"). A Permissions screen (Settings, and once at first start) checks and asks for
 everything with phone-maker power-saving instructions.
 
 **Contacts:** everyone heard with status colour, last seen, battery, distance and bearing, show on

@@ -631,8 +631,9 @@ public final class NodeShare {
         int pad = (int) (16 * d);
         box.setPadding(pad, (int) (8 * d), pad, 0);
         TextView head = new TextView(a);
-        head.setText("OpenMANET nodes have no read-only login, so this shares the ADMIN login you are logged in with. The "
-                + "receiving phones use it only to read radio data, but the login itself can do anything. It is sealed to each "
+        head.setText("This shares the ADMIN login you are logged in with. For reading radio data, share the read-only login "
+                + "instead (More > Share the read-only login), set up with Configure read-only nodes. The receiving phones use "
+                + "this one only to read radio data too, but the login itself can do anything. It is sealed to each "
                 + "receiving phone's own key (or a PIN for a QR), never to the channel name, and is never shown on any screen.");
         head.setTextColor(0xffff8a80);
         box.addView(head);

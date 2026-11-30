@@ -347,6 +347,8 @@ public final class RadioEngine {
         public boolean echo;
         /** Their last position came through a YCC relay (channel link): its hop count, or 0 when sent directly. */
         public int locHops;
+        /** From their presence (flag bits 4 and 5): in a conference call, and muted in it. Older apps never set them. */
+        public boolean inConf, confMuted;
 
         Station(long id) {
             this.id = id;
@@ -960,6 +962,10 @@ public final class RadioEngine {
 
     /** Intercom: callsign the voice is for (only that phone plays it), or null for everyone. */
     public volatile String voiceTarget;
+    /** Conference call voice is voice-for-one addressed to this (no callsign can be it, so older apps drop it). */
+    public static final String CONF_TARGET = "#CONF";
+    /** This phone is in a conference call: send to CONF_TARGET, and play (never record) what is sent to it. */
+    public static volatile boolean confOn;
 
     /** Start-of-talk tone (Settings): the first frames of each transmission carry a short beep. */
     public static volatile boolean startTone;
@@ -1080,8 +1086,9 @@ public final class RadioEngine {
         int off = p.length - enc;
         putTx(p, off - 4, txId);
         encoder.encode(pcm, samples, p, off);
-        String to = voiceTarget;
-        RadioEngine only = onlyOn;
+        boolean conf = confOn;
+        String to = conf ? CONF_TARGET : voiceTarget; // conference call: only phones in the call play it
+        RadioEngine only = conf ? null : onlyOn;
         if (only != null) {
             only.mirrorVoice(txId, p, off, enc);
             return;
@@ -1101,6 +1108,7 @@ public final class RadioEngine {
             send(Packet.TYPE_VOICE, p, p.length);
             for (RadioEngine m : mirrors) m.mirrorVoice(txId, p, off, enc);
         }
+        if (conf) return; // never recorded, saved or resent
         synchronized (recording) {
             if (recording.size() < MAX_RECORDED_FRAMES) {
                 byte[] f = new byte[enc];
@@ -1331,7 +1339,8 @@ public final class RadioEngine {
         p[o] = (byte) myStatus;
         p[o + 1] = (byte) (myBattery < 0 || myBattery > 100 ? 255 : myBattery);
         p[o + 2] = (byte) PowerMode.checkInByte();
-        p[o + 3] = (byte) ((myBurst ? 1 : 0) | (mu > 0 ? 2 : 0) | (PowerMode.anchor ? 4 : 0));
+        p[o + 3] = (byte) ((myBurst ? 1 : 0) | (mu > 0 ? 2 : 0) | (PowerMode.anchor ? 4 : 0)
+                | (Conference.inCall ? 16 : 0) | (Conference.inCall && Conference.muted ? 32 : 0)); // 16 in a conference call, 32 muted in it
         if (mu > 0) {
             p[o + 4] = (byte) (left >>> 8);
             p[o + 5] = (byte) left;
@@ -1537,6 +1546,7 @@ public final class RadioEngine {
         if (me != null && me.equalsIgnoreCase(name) && ownAddress(from)) return;
         RxHook hook = rxHook;
         if (hook != null) hook.onPacket(this, p.sender, name, p.type, p.seq, from);
+        boolean confRx = false;
         if (p.type == Packet.TYPE_VOICE_TO) {
             // Voice for one callsign (intercom): others drop it; for us it becomes ordinary voice.
             int o = 1 + nl + 4;
@@ -1544,7 +1554,8 @@ public final class RadioEngine {
             int tl = p.payload[o] & 0xff;
             if (p.payload.length < o + 1 + tl) return;
             String to = new String(p.payload, o + 1, tl, UTF8);
-            if (!to.equalsIgnoreCase(callsign)) return;
+            confRx = CONF_TARGET.equals(to);
+            if (confRx ? !confOn : !to.equalsIgnoreCase(callsign)) return; // conference voice: only when in the call
             byte[] v = new byte[p.payload.length - 1 - tl];
             System.arraycopy(p.payload, 0, v, 0, o);
             System.arraycopy(p.payload, o + 1 + tl, v, o, p.payload.length - o - 1 - tl);
@@ -1604,6 +1615,10 @@ public final class RadioEngine {
                     int vm = fl & 1;
                     s.anchor = (fl & 4) != 0;
                     s.echo = (fl & 8) != 0;
+                    boolean ic = (fl & 16) != 0, im = (fl & 32) != 0;
+                    if (ic != s.inConf || im != s.confMuted) changed = true;
+                    s.inConf = ic;
+                    s.confMuted = im;
                     if (vm != s.voiceMode) changed = true;
                     s.voiceMode = vm;
                     long mu = 0;
@@ -1683,11 +1698,13 @@ public final class RadioEngine {
                 ImaAdpcm.decode(p.payload, off, p.payload.length - off, pcm);
                 Mixer mx = mixer;
                 if (mx != null) mx.push(p.sender, p.seq, pcm);
-                VoiceRecorder r = recorder;
-                if (r != null) r.frame(p.sender, name, p.seq, pcm, voiceId(p.sender, getTx(p.payload, 1 + nl)));
-                VoiceTap vt = voiceTap;
-                if (vt != null) vt.onVoice(p.sender, name, pcm);
-                if (hook != null) hook.onVoiceFrame(this, p.sender, name, p.seq, getTx(p.payload, 1 + nl), pcm, false, from);
+                if (!confRx) { // a conference call is only played: never recorded, tapped or relayed on
+                    VoiceRecorder r = recorder;
+                    if (r != null) r.frame(p.sender, name, p.seq, pcm, voiceId(p.sender, getTx(p.payload, 1 + nl)));
+                    VoiceTap vt = voiceTap;
+                    if (vt != null) vt.onVoice(p.sender, name, pcm);
+                    if (hook != null) hook.onVoiceFrame(this, p.sender, name, p.seq, getTx(p.payload, 1 + nl), pcm, false, from);
+                }
             }
         } else if (p.type == Packet.TYPE_VOICE_END) {
             if (hook != null && p.payload.length - (1 + nl) >= 4) hook.onVoiceEnd(this, p.sender, name, getTx(p.payload, 1 + nl));

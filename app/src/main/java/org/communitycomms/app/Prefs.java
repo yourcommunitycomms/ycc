@@ -89,7 +89,7 @@ public final class Prefs {
     }
 
     /** Group types as words (setup QR field "group"), by app mode. */
-    public static final String[] GROUP_KEYS = {"advanced", "intercom", "scouts", "staff", "4wd", "convoy", "camping", "general"};
+    public static final String[] GROUP_KEYS = {"advanced", "intercom", "scouts", "staff", "4wd", "convoy", "camping", "general", "walkie"};
 
     public String groupKey() {
         int m = appMode();
@@ -604,7 +604,7 @@ public final class Prefs {
      */
     public java.util.List<Integer> watchSlots(int main) {
         java.util.List<Integer> out = new java.util.ArrayList<Integer>();
-        if (!dualWatch() || main == SLOT_OPENMANET) return out;
+        if (!dualWatch() || main == SLOT_OPENMANET || walkie()) return out; // Walkie: one channel, no Public or Cloud
         boolean any = false;
         for (int s : order()) {
             if (s == SLOT_OPENMANET || !listening(s) || (isExtra(s) && !extrasOn()) || (s == SLOT_CLOUD && !cloudSet())) continue;
@@ -621,6 +621,10 @@ public final class Prefs {
     /** Dual watch while talking on OM/TAK: the YCC channels ticked Listen (or the A/B default). */
     public java.util.List<Integer> watchSlotsBesideOmTak() {
         java.util.List<Integer> out = new java.util.ArrayList<Integer>();
+        if (walkie()) { // Walkie in TAK mode: the group's channel A as well (positions and chat), when it has one
+            if (channel(SLOT_A).length() > 0) out.add(SLOT_A);
+            return out;
+        }
         if (!dualWatch()) return out;
         for (int s : order()) {
             if (s == SLOT_OPENMANET || !listening(s) || (isExtra(s) && !extrasOn()) || (s == SLOT_CLOUD && !cloudSet())) continue;
@@ -631,7 +635,7 @@ public final class Prefs {
 
     /** Dual watch while on a YCC channel: also listen to the OM/TAK talk group (ticked Listen on its row). */
     public boolean listenOmTak() {
-        return dualWatch() && showOpenManet() && listening(SLOT_OPENMANET);
+        return dualWatch() && showOpenManet() && listening(SLOT_OPENMANET) && !walkie();
     }
 
     public void setDualWatchStereo(boolean on) {
@@ -966,7 +970,8 @@ public final class Prefs {
     }
 
     public boolean recordAllVoice() {
-        return sp.getBoolean("recordAllVoice", false);
+        // Walkie mode keeps every call, so phones that missed it (spotty link, relay) can catch up on the recording.
+        return walkie() || sp.getBoolean("recordAllVoice", false);
     }
 
     public void setRecordAllVoice(boolean on) {
@@ -1268,8 +1273,27 @@ public final class Prefs {
 
     public static final int MODE_ADVANCED = 0, MODE_INTERCOM = 1, MODE_SCOUTS = 2, MODE_STAFF = 3, MODE_4WD = 4,
             MODE_CONVOY = 5, MODE_CAMPING = 6, MODE_GENERAL = 7;
+    /** Walkie mode: the simplest, one page (map, a big round PTT and four tiles), one channel. */
+    public static final int MODE_WALKIE = 8;
     public static final String[] MODE_NAMES = {"Advanced (full radio, DRYAD, maps)", "Intercom (wall-mounted, rooms)",
-            "Scouts", "Staff", "4WDing", "Friends convoy", "Caravan / camping", "General (simple)"};
+            "Scouts", "Staff", "4WDing", "Friends convoy", "Caravan / camping", "General (simple)",
+            "Walkie (simplest: one page, one channel)"};
+    /** The order the modes are offered in, simplest first: Walkie, the Simple group types, Advanced, then Intercom. */
+    public static final int[] MODE_ORDER = {MODE_WALKIE, MODE_GENERAL, MODE_SCOUTS, MODE_STAFF, MODE_4WD, MODE_CONVOY,
+            MODE_CAMPING, MODE_ADVANCED, MODE_INTERCOM};
+
+    /** MODE_NAMES in MODE_ORDER (for a list of choices); the chosen row's mode is MODE_ORDER[row]. */
+    public static String[] modeNamesInOrder() {
+        String[] out = new String[MODE_ORDER.length];
+        for (int i = 0; i < out.length; i++) out[i] = MODE_NAMES[MODE_ORDER[i]];
+        return out;
+    }
+
+    /** The row of a mode in MODE_ORDER. */
+    public static int modeRow(int mode) {
+        for (int i = 0; i < MODE_ORDER.length; i++) if (MODE_ORDER[i] == mode) return i;
+        return 0;
+    }
     /** The quick button profile each simple group type starts with. */
     public static int profileForMode(int m) {
         switch (m) {
@@ -1284,18 +1308,136 @@ public final class Prefs {
     }
 
     public int appMode() {
-        return sp.getInt("appMode", MODE_ADVANCED);
+        int m = sp.getInt("appMode", MODE_ADVANCED);
+        return m >= 0 && m < MODE_NAMES.length ? m : MODE_ADVANCED;
     }
 
     public void setAppMode(int m) {
         SharedPreferences.Editor e = sp.edit().putInt("appMode", m);
-        if (m >= MODE_SCOUTS) e.putInt("lastSimpleMode", m);
+        if (m >= MODE_SCOUTS && m <= MODE_GENERAL) e.putInt("lastSimpleMode", m);
         e.commit();
     }
 
-    /** Simple modes: no DRYAD, Pigpen or OpenMANET; a private key (channel A) and the public key. */
+    /** Simple modes: no DRYAD, Pigpen or OpenMANET; a private key (channel A) and the public key. Not Walkie. */
     public boolean simple() {
-        return appMode() >= MODE_SCOUTS;
+        int m = appMode();
+        return m >= MODE_SCOUTS && m <= MODE_GENERAL;
+    }
+
+    // ---- Walkie mode ----
+
+    /** Walkie mode: the one-page home (WalkieActivity) on one channel. */
+    public boolean walkie() {
+        return appMode() == MODE_WALKIE;
+    }
+
+    /** Walkie mode in TAK mode: talks on the OpenMANET / TAK Vx talk group instead of channel A. */
+    public boolean walkieTak() {
+        return sp.getBoolean("walkieTak", false);
+    }
+
+    public void setWalkieTak(boolean on) {
+        sp.edit().putBoolean("walkieTak", on).commit();
+    }
+
+    /** The channel Walkie mode talks on: channel A, or the OM/TAK talk group in TAK mode. */
+    public int walkieSlot() {
+        return walkieTak() ? SLOT_OPENMANET : SLOT_A;
+    }
+
+    /** Optional PIN for Walkie mode's "Advanced modes…" link (set by a setup QR code or Walkie settings), "" = none. */
+    public String walkiePin() {
+        return sp.getString("walkiePin", "");
+    }
+
+    public void setWalkiePin(String pin) {
+        sp.edit().putString("walkiePin", pin == null ? "" : pin.trim()).commit();
+    }
+
+    /** Walkie mode's map turns with the phone (Compass up) instead of North up. */
+    public boolean walkieCompassUp() {
+        return sp.getBoolean("walkieCompassUp", false);
+    }
+
+    public void setWalkieCompassUp(boolean on) {
+        sp.edit().putBoolean("walkieCompassUp", on).commit();
+    }
+
+    /** Walkie mode's big round on-screen PTT (on by default; off leaves hardware, Bluetooth and floating PTT). */
+    public boolean walkieOnScreenPtt() {
+        return sp.getBoolean("walkiePtt", true);
+    }
+
+    public void setWalkieOnScreenPtt(boolean on) {
+        sp.edit().putBoolean("walkiePtt", on).commit();
+    }
+
+    /** Conference call (splits the big PTT): on by default in Walkie, off by default in Simple and Advanced. */
+    public boolean conferenceOn() {
+        return walkie() ? sp.getBoolean("confWalkie", true) : sp.getBoolean("confOther", false);
+    }
+
+    public void setConferenceOn(boolean on) {
+        sp.edit().putBoolean(walkie() ? "confWalkie" : "confOther", on).commit();
+    }
+
+    /** Walkie's PTT panel shrunk to a small PTT and status box (the arrow), kept across restarts. */
+    public boolean walkieCollapsed() {
+        return sp.getBoolean("walkieCollapsed", false);
+    }
+
+    public void setWalkieCollapsed(boolean on) {
+        sp.edit().putBoolean("walkieCollapsed", on).commit();
+    }
+
+    /** Walkie, tap to start / tap to end: talking stops by itself after this many seconds (safety). */
+    public int walkieTxLimitSec() {
+        return sp.getInt("walkieTxLimit", 60);
+    }
+
+    public void setWalkieTxLimitSec(int s) {
+        sp.edit().putInt("walkieTxLimit", s).commit();
+    }
+
+    /** Walkie mode's destination {lat, lon}, or null when none is set. */
+    public double[] destination() {
+        String s = sp.getString("walkieDest", "");
+        String[] f = s.split(",");
+        if (f.length != 2) return null;
+        try {
+            return new double[]{Double.parseDouble(f[0]), Double.parseDouble(f[1])};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public String destName() {
+        String n = sp.getString("walkieDestName", "");
+        return n.length() > 0 ? n : "Destination";
+    }
+
+    /** null clears it. */
+    public void setDestination(double[] latLon, String name) {
+        sp.edit().putString("walkieDest", latLon == null ? "" : latLon[0] + "," + latLon[1])
+                .putString("walkieDestName", name == null ? "" : name).commit();
+    }
+
+    /** Add POI picker: favourite icons (long-press) and the most recently used, as comma separated icon numbers. */
+    public java.util.List<Integer> poiIcons(String key) {
+        java.util.List<Integer> out = new java.util.ArrayList<Integer>();
+        for (String s : sp.getString(key, "").split(",")) {
+            try {
+                if (s.length() > 0 && !out.contains(Integer.parseInt(s))) out.add(Integer.parseInt(s));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    public void setPoiIcons(String key, java.util.List<Integer> icons) {
+        StringBuilder b = new StringBuilder();
+        for (int i : icons) b.append(b.length() > 0 ? "," : "").append(i);
+        sp.edit().putString(key, b.toString()).commit();
     }
 
     // ---- intercom ----
@@ -1507,7 +1649,8 @@ public final class Prefs {
 
     /** Internet relay address and key set, and the relay mode uses it. */
     public boolean vpsSetUp() {
-        return !"direct".equals(relayMode()) && vpsServer().length() > 0 && vpsKey().length() > 0;
+        // Walkie mode always uses a relay that is set (everything is sent both ways: the network here and the relay).
+        return (walkie() || !"direct".equals(relayMode())) && vpsServer().length() > 0 && vpsKey().length() > 0;
     }
 
     /** "auto" (by the WiFi address and manetRange), "on" (gateway) or "off" (remote). */

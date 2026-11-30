@@ -141,6 +141,31 @@ public final class SettingsActivity extends Activity {
                 prefs.setLatch(on);
             }
         });
+        if (latch.getParent() instanceof android.view.ViewGroup) { // Conference call, beside the PTT settings (off by default here)
+            android.view.ViewGroup lpar = (android.view.ViewGroup) latch.getParent();
+            CheckBox conf = new CheckBox(this);
+            conf.setText("Conference call: the big PTT gives its lower third to Start conference call (live, everyone can "
+                    + "join, not recorded). In a call the PTT mutes and unmutes and that part leaves.");
+            conf.setChecked(prefs.conferenceOn());
+            conf.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton bt, boolean on) {
+                    prefs.setConferenceOn(on);
+                    if (!on && Conference.inCall) Conference.leave(SettingsActivity.this);
+                }
+            });
+            lpar.addView(conf, lpar.indexOfChild(latch) + 1);
+            android.widget.Button audio = new android.widget.Button(this);
+            audio.setText("Audio: ringer, microphone and sound output…");
+            audio.setAllCaps(false);
+            audio.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startActivity(new android.content.Intent(SettingsActivity.this, AudioActivity.class));
+                }
+            });
+            lpar.addView(audio, lpar.indexOfChild(conf) + 1);
+        }
         announce.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(CompoundButton bt, boolean on) {
@@ -842,15 +867,25 @@ public final class SettingsActivity extends Activity {
             public void onClick(View v) {
                 new android.app.AlertDialog.Builder(SettingsActivity.this)
                         .setTitle("How will you use it?")
-                        .setSingleChoiceItems(Prefs.MODE_NAMES, prefs.appMode(), new android.content.DialogInterface.OnClickListener() {
+                        .setSingleChoiceItems(Prefs.modeNamesInOrder(), Prefs.modeRow(prefs.appMode()), new android.content.DialogInterface.OnClickListener() {
                             @Override
-                            public void onClick(android.content.DialogInterface di, int which) {
+                            public void onClick(android.content.DialogInterface di, int row) {
+                                final int which = Prefs.MODE_ORDER[row]; // Walkie, the Simple types, Advanced, Intercom
                                 MainActivity.applyMode(SettingsActivity.this, which);
                                 if (which == Prefs.MODE_INTERCOM) prefs.setRole(Prefs.ROLE_INTERCOM);
                                 else if (Prefs.ROLE_INTERCOM.equals(prefs.role())) prefs.setRole(Prefs.ROLE_PHONE);
                                 if (roleBtn != null) roleBtn.setText("Device role: " + prefs.roleName() + " (tap to change)");
                                 mode.setText("Group type: " + Prefs.MODE_NAMES[which] + " (tap to change)");
                                 di.dismiss();
+                                if (which == Prefs.MODE_WALKIE) {
+                                    di.dismiss();
+                                    Toast.makeText(SettingsActivity.this, "Walkie mode: one page, one channel (A). Back to the others from "
+                                            + "Walkie's Settings > Advanced modes.", Toast.LENGTH_LONG).show();
+                                    startActivity(new android.content.Intent(SettingsActivity.this, MainActivity.class)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                                    finish();
+                                    return;
+                                }
                                 Toast.makeText(SettingsActivity.this, which >= Prefs.MODE_SCOUTS
                                         ? "Simple mode: channel A is your private key. DRYAD and Pigpen are hidden."
                                         : which == Prefs.MODE_INTERCOM ? "Intercom: the intercom screen opens from the home screen."

@@ -312,9 +312,42 @@ public final class RadioService extends Service implements RadioEngine.Listener 
             if (statusTicks % 30 == 15) checkOverdue();
             checkStill();
             tuneLocks();
+            walkieTxLimit();
+            Conference.apply(); // keeps the open microphone of a conference call (or ends it)
         }
     };
     private int statusTicks;
+    private long walkieTxSince;
+
+    /** Walkie mode, tap to start / tap to end: a transmission left on stops by itself after the safety limit. */
+    private void walkieTxLimit() {
+        Prefs pr = new Prefs(this);
+        boolean rec = org.communitycomms.app.audio.BurstVoice.recording();
+        CompatVoice c = compat;
+        RadioEngine e = engine;
+        boolean tx = rec || (c != null ? c.isTransmitting() : e != null && e.isTransmitting());
+        if (!pr.walkie() || !pr.latch() || !tx || Conference.inCall) {
+            walkieTxSince = 0;
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (walkieTxSince == 0) {
+            walkieTxSince = now;
+            return;
+        }
+        if (now - walkieTxSince < pr.walkieTxLimitSec() * 1000L) return;
+        walkieTxSince = 0;
+        if (rec) {
+            String r = org.communitycomms.app.audio.BurstVoice.stopAndSend(this);
+            if (r != null) Log.i(TAG, "walkie limit: " + r);
+        } else if (c != null) {
+            c.setTransmit(false);
+        } else if (e != null) {
+            e.setTransmit(false);
+        }
+        Toast.makeText(this, "Stopped talking after " + pr.walkieTxLimitSec() + " s (safety limit). Tap PTT to talk again.",
+                Toast.LENGTH_LONG).show();
+    }
 
     /** The home screen's status button: takes effect straight away. */
     public void chooseStatus(int s) {
@@ -1771,6 +1804,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                 if (m.body != null && m.body.contains(OVERDUE_TAG)) onOverdueMessage(m);
                 notifyMessage(m);
                 onLocationRequest(m);
+                Conference.onMessage(RadioService.this, m); // conference call started / ended
                 Cw.onText(RadioService.this, m);
             }
         });
@@ -2941,6 +2975,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
 
     /** "I am on the MANET", "off", or auto: a WiFi (not mobile data) IPv4 address inside the MANET range. */
     static boolean onManet(Prefs pr) {
+        if (pr.walkie()) return false; // Walkie: like a remote, everything goes to the relay as well as the network here
         String role = pr.manetRole();
         if ("on".equals(role)) return true;
         if ("off".equals(role)) return false;
@@ -3758,6 +3793,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
      * as the on-screen button (toggle mode, radio silent).
      */
     public void hardwarePtt(boolean down) {
+        if (Conference.hardwarePtt(down)) return; // in a conference call the button mutes and unmutes
         Prefs pr = new Prefs(this);
         if (down && pr.radioSilent()) {
             Toast.makeText(this, "Radio silent: not transmitting", Toast.LENGTH_SHORT).show();

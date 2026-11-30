@@ -41,6 +41,57 @@ public final class HdMods {
     static final String OMD_LOCK_BODY = "pidof openmanetd >/dev/null || { [ -d /etc/openmanetd/openmanetd.db.lock ] && rmdir "
             + "/etc/openmanetd/openmanetd.db.lock 2>/dev/null && logger -t ycc-hd01 \"cleared a stale openmanetd database lock before it starts\"; }";
 
+    /**
+     * Heltec's button / LED scripts on OpenMANET 1.8.1 use "sleep 0.1" (0.3, 0.5), which this BusyBox rejects at once:
+     * checkkey then spins flat out, floods the log about once a second and keeps the load at 3-4. Their "uci get" of
+     * settings a clean flash lacks (system.applied / config) logs "Entry not found" every second too. The fix makes the
+     * sleeps whole seconds, quietens the lookups, sets the two settings, and restarts the loops if anything changed.
+     * It lives in an rc.local block, so it runs at every start-up (and again after a reflash, as rc.local is kept),
+     * and a one-off cron line runs that same block a minute after it is set, so no restart is needed.
+     */
+    static final String SLEEP_FIX = "ht-sleepfix", FIX_NOW_TAG = "ycc-htfix-now";
+    static final String HT_FILES = "/ht-service/checkkey /ht-service/checkstatus /ht-service/config.sh /ht-service/rgb";
+    static final String SLEEP_FIX_BODY = "ch=0\n"
+            + "for f in " + HT_FILES + "; do\n"
+            + "  [ -f \"$f\" ] || continue\n"
+            + "  if grep -q 'sleep 0\\.[0-9]' \"$f\"; then [ -f \"$f.orig\" ] || cp -p \"$f\" \"$f.orig\"; sed -i 's/sleep 0\\.[0-9][0-9]*/sleep 1/g' \"$f\"; ch=1; fi\n"
+            + "  if grep -q 'uci get ' \"$f\"; then [ -f \"$f.orig\" ] || cp -p \"$f\" \"$f.orig\"; sed -i 's/uci get /uci -q get /g' \"$f\"; ch=1; fi\n"
+            + "done\n"
+            + "for o in applied config; do [ -n \"$(uci -q get system.@system[0].$o)\" ] || { uci set system.@system[0].$o=0; uci commit system; ch=1; }; done\n"
+            + "if [ \"$ch\" = 1 ]; then\n"
+            + "  for p in checkkey checkstatus; do pids=$(pgrep -f /ht-service/$p); [ -n \"$pids\" ] && { kill $pids; /ht-service/$p >/dev/null 2>&1 & }; done\n"
+            + "  logger -t ycc-hd01 \"fixed the Heltec scripts' fractional sleeps (log flood, high load)\"\n"
+            + "fi";
+    static final String SLEEP_UNDO = "for f in " + HT_FILES + "; do [ -f $f.orig ] && cp -p $f.orig $f; done; "
+            + "for p in checkkey checkstatus; do pids=$(pgrep -f /ht-service/$p); [ -n \"$pids\" ] && { kill $pids; /ht-service/$p >/dev/null 2>&1 & }; done";
+
+    /** Turns the Heltec script fix on (rc.local block + run it now) or off (block removed, original scripts put back now). */
+    static void sleepFix(UbusApi u, boolean on) throws Exception {
+        String rc = CustomizeOm.read(u, CustomizeOm.RCLOCAL);
+        if (rc == null) rc = "#!/bin/sh\nexit 0\n";
+        u.call("file", "write", new JSONObject().put("path", CustomizeOm.RCLOCAL).put("data", on ? withBlock(rc, SLEEP_FIX, SLEEP_FIX_BODY) : withoutBlock(rc, SLEEP_FIX)));
+        // HT-HD01 lets LuCI's login run nothing but /sbin/wifi, so "now" is a one-off cron line (fixed minute, hour, day
+        // and month, so it cannot repeat) that deletes itself.
+        long nodeLocal = u.call("system", "info", null).optLong("localtime", 0);
+        if (nodeLocal <= 0) throw new Exception("could not read the node's clock: the fix runs at the next restart instead");
+        long target = nodeLocal + 60;
+        if (target % 60 != 0) target += 60 - target % 60;
+        java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
+        c.setTimeInMillis(target * 1000L); // the node's local wall clock counted as if it were UTC
+        String cmd = on ? "sed -n '/^" + start(SLEEP_FIX) + "/,/^" + end(SLEEP_FIX) + "/p' " + CustomizeOm.RCLOCAL + " | sh" : SLEEP_UNDO;
+        String line = c.get(java.util.Calendar.MINUTE) + " " + c.get(java.util.Calendar.HOUR_OF_DAY) + " " + c.get(java.util.Calendar.DAY_OF_MONTH)
+                + " " + (c.get(java.util.Calendar.MONTH) + 1) + " * " + cmd + "; sed -i '/" + FIX_NOW_TAG + "/d' " + HalowToggle.CRONTAB
+                + " # " + FIX_NOW_TAG + " (YCC: Heltec script fix " + (on ? "now" : "undo") + ", one-off)";
+        String ct = CustomizeOm.read(u, HalowToggle.CRONTAB);
+        if (ct == null) ct = "";
+        StringBuilder b = new StringBuilder();
+        for (String l : ct.split("\n", -1)) if (!l.contains(FIX_NOW_TAG) && l.length() > 0) b.append(l).append('\n');
+        b.append(line).append('\n');
+        u.call("file", "write", new JSONObject().put("path", HalowToggle.CRONTAB).put("data", b.toString()));
+        CustomizeOm.initAction(u, "cron", "enable");
+        CustomizeOm.initAction(u, "cron", "restart");
+    }
+
     /** Adds (or removes) the start-up step that clears a stale openmanetd lock. */
     static void omdGuard(UbusApi u, boolean on) throws Exception {
         String rc = CustomizeOm.read(u, CustomizeOm.RCLOCAL);
@@ -52,7 +103,7 @@ public final class HdMods {
     static final class State {
         String board = "", error, info = "";
         int wifiMode = -1; // CustomizeOm.MODE_*
-        boolean halowToo, quiet, quiet2, ntp, dns, mdns, halowUp, oldSvc, usb, omdGuard;
+        boolean halowToo, quiet, quiet2, ntp, dns, mdns, halowUp, oldSvc, usb, omdGuard, sleepFix;
         String load = "";
     }
 
@@ -113,6 +164,14 @@ public final class HdMods {
                         + "lock stays behind and openmanetd refuses to start again (\"database is locked\"): no OpenMANET web page, "
                         + "and YCC cannot read the node. On: a start-up step removes a left-over lock before openmanetd starts "
                         + "(only when it is not running).");
+        final Switch sFix = sw(a, box, "Fix Heltec's button scripts (log flood, high load) (recommended)",
+                "On OpenMANET 1.8.1, Heltec's button and LED scripts use part-second sleeps (\"sleep 0.1\") that the node's "
+                        + "shell rejects, so the button script spins flat out: the log fills with \"sleep: invalid number\" about "
+                        + "once a second, the load sits at 3-4, and useful log lines are pushed out. Two settings a clean flash lacks "
+                        + "add \"Entry not found\" lines too. On: the sleeps become 1 second, those lookups go quiet, the two settings "
+                        + "are set, and the scripts restart. Runs about a minute after you turn it on and at every start-up, so it "
+                        + "comes back by itself after a reflash. The button still works (checked once a second). Off puts the "
+                        + "original scripts back.");
 
         box.addView(head(a, "HaLow (radio silence)"));
         final Switch sHalow = sw(a, box, "HaLow radio off",
@@ -153,8 +212,8 @@ public final class HdMods {
         final State[] cur = {null};
 
         final Runnable[] read = new Runnable[1];
-        final Switch[] sws = {sQuiet, sNtp, sDns, sMdns, sUsb, sHalow, sLock};
-        final View[] controls = {applyMode, sQuiet, sNtp, sDns, sMdns, sLock, mN, mP, mO, halowToo, check};
+        final Switch[] sws = {sQuiet, sNtp, sDns, sMdns, sUsb, sHalow, sLock, sFix};
+        final View[] controls = {applyMode, sQuiet, sNtp, sDns, sMdns, sLock, sFix, mN, mP, mO, halowToo, check};
         read[0] = new Runnable() {
             @Override
             public void run() {
@@ -186,6 +245,7 @@ public final class HdMods {
                                 sUsb.setChecked(s.usb);
                                 sUsb.setEnabled(s.usb); // only to put a node back to Ethernet
                                 sLock.setChecked(s.omdGuard);
+                                sFix.setChecked(s.sleepFix);
                                 sHalow.setChecked(!s.halowUp);
                                 String[] dn = HalowToggle.directNode(a);
                                 final boolean direct = dn != null && dn[0].equals(t.host);
@@ -303,7 +363,7 @@ public final class HdMods {
 
         // each switch: confirm, change, re-read (or snap back on Cancel)
         final String[] what = {"LED and button monitor off", "Time sync (NTP) off", "DNS off", "mDNS off", "USB port instead of Ethernet",
-                "HaLow radio off", "Clear a stale openmanetd lock at start-up"};
+                "HaLow radio off", "Clear a stale openmanetd lock at start-up", "Fix Heltec's button scripts"};
         for (int i = 0; i < sws.length; i++) {
             final int k = i;
             sws[i].setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -530,6 +590,7 @@ public final class HdMods {
                 s.quiet = rc.contains(start(QUIET));
                 s.quiet2 = s.quiet && rc.contains("( sleep 120; /etc/init.d/checkkey stop"); // installed before the 3-minute change
                 s.omdGuard = rc.contains(start(OMD_LOCK));
+                s.sleepFix = rc.contains(start(SLEEP_FIX));
                 JSONObject init = u.call("luci", "getInitList", null);
                 s.ntp = enabled(init, "sysntpd");
                 s.mdns = enabled(init, "avahi-daemon");
@@ -551,7 +612,8 @@ public final class HdMods {
                         + (s.halowToo ? ", HaLow too" : "") + " · HaLow " + (s.halowUp ? "on" : "OFF")
                         + "\nLED/button monitor: " + (s.quiet ? (s.quiet2 ? "stops 2 min after start (old setting: switch it off and on to make it 3 min)" : "stops 3 min after start") : "always on")
                         + " · NTP " + (s.ntp ? "on" : "off") + " · DNS " + (s.dns ? "on" : "off") + " · mDNS " + (s.mdns ? "on" : "off")
-                        + "\nPort in use: " + (s.usb ? "USB" : "Ethernet") + " · openmanetd lock guard " + (s.omdGuard ? "on" : "off");
+                        + "\nPort in use: " + (s.usb ? "USB" : "Ethernet") + " · openmanetd lock guard " + (s.omdGuard ? "on" : "off")
+                        + " · Heltec script fix " + (s.sleepFix ? "on" : "off");
                 return null;
             }
         });
@@ -650,6 +712,10 @@ public final class HdMods {
     static String apply(UbusApi u, int k, boolean on) throws Exception {
         if (k == 6) {
             omdGuard(u, on);
+            return null;
+        }
+        if (k == 7) {
+            sleepFix(u, on);
             return null;
         }
         if (k == 4) {

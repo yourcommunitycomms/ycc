@@ -384,6 +384,13 @@ public final class MeshControllerActivity extends Activity {
 
     // ---- the list ----
 
+    /** Node names from the mesh layout and from the WiFi / gateway may differ in case or the "_wlh0" interface suffix. */
+    private static boolean sameNode(String a, String b) {
+        a = a.trim().replaceFirst("(?i)_wlh0$", "");
+        b = b.trim().replaceFirst("(?i)_wlh0$", "");
+        return a.length() > 0 && a.equalsIgnoreCase(b);
+    }
+
     private void render() {
         list.removeAllViews();
         if (nodes.isEmpty()) {
@@ -395,7 +402,18 @@ public final class MeshControllerActivity extends Activity {
         TextView now = meshNow();
         if (now != null) list.addView(now);
         TextView head = new TextView(this);
-        head.setText("Change order (top first). The node this phone is on should be last.");
+        // Hops are from the last scan, counted from the node this phone was on then; the phone may have moved since.
+        String mine = MeshRadio.myNode();
+        String scanSelf = "";
+        boolean fresh = false; // hops from this page's own scan (not the saved list)
+        for (Node n : nodes) {
+            if (n.hops == 0) scanSelf = n.name;
+            fresh |= n.inMesh;
+        }
+        final boolean moved = !fresh && mine.length() > 0 && scanSelf.length() > 0 && !sameNode(mine, scanSelf);
+        head.setText("Change order (top first). The node this phone is on should be last."
+                + (moved ? "\nThis phone is now on " + mine + ", but the hops below are from the last scan, when it was on "
+                + scanSelf + ". Scan again before you run." : ""));
         head.setTextSize(12);
         list.addView(head);
         for (int i = 0; i < nodes.size(); i++) {
@@ -415,7 +433,9 @@ public final class MeshControllerActivity extends Activity {
             s.append(idx + 1).append(". ").append(n.label());
             if (!n.selected) s.append("  (left out)");
             s.append('\n').append(n.ip.length() > 0 ? n.ip : "no address yet");
-            if (n.hops >= 0) s.append(n.hops == 0 ? " · this phone's node" : " · " + n.hops + (n.hops == 1 ? " hop" : " hops"));
+            if (moved && sameNode(mine, n.name)) s.append(" · this phone's node now");
+            else if (n.hops >= 0) s.append(n.hops == 0 ? (moved ? " · this phone's node at the last scan" : " · this phone's node")
+                    : " · " + n.hops + (n.hops == 1 ? " hop" : " hops") + (moved ? " at the last scan" : ""));
             if (n.gateway) s.append(" · gateway");
             if (n.detail.length() > 0) s.append('\n').append(n.detail);
             else if (n.readAt > 0) { // saved from an earlier scan
@@ -735,9 +755,13 @@ public final class MeshControllerActivity extends Activity {
             b.setAllCaps(false);
             if (compact) {
                 b.setTextSize(12);
-                b.setMinHeight(0);
-                b.setMinimumHeight(0);
-                b.setPadding((int) (8 * d), (int) (2 * d), (int) (8 * d), (int) (2 * d));
+                // The button background is inset about 6 dp top and bottom: with less padding than that the text
+                // spilled out of the visible pill (squashed "Config" / "Portal" bars on phones).
+                b.setMinHeight((int) (40 * d));
+                b.setMinimumHeight((int) (40 * d));
+                b.setMinWidth((int) (90 * d));
+                b.setMinimumWidth((int) (90 * d));
+                b.setPadding((int) (12 * d), (int) (10 * d), (int) (12 * d), (int) (10 * d));
             }
         }
         luci.setOnClickListener(new View.OnClickListener() {

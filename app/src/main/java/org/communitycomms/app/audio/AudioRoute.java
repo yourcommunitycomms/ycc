@@ -46,7 +46,7 @@ public final class AudioRoute {
 
     public static void load(Context c) {
         micType = sp(c).getInt("micType", 0);
-        ringSpeaker = sp(c).getBoolean("ringSpeaker", false);
+        ringSpeaker = sp(c).getBoolean("ringSpeaker", true); // the loudspeaker unless chosen otherwise (Audio page)
     }
 
     public static void setMicType(Context c, int t) {

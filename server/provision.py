@@ -275,8 +275,9 @@ def _watch():
 
 ROLES = (("", "(the phone chooses)"), ("phone", "Phone radio"), ("commander", "Commander"), ("intercom", "Public intercom"),
          ("tv", "TV / display"), ("camera", "Camera monitor"), ("gateway", "Network gateway"))
-GROUPS = (("", "(the phone chooses)"), ("advanced", "Advanced"), ("general", "Simple: General"), ("scouts", "Simple: Scouts"),
-          ("staff", "Simple: Staff"), ("4wd", "Simple: 4WDing"), ("convoy", "Simple: Friends convoy"), ("camping", "Simple: Caravan / camping"))
+GROUPS = (("", "(the phone chooses)"), ("walkie", "Walkie (simplest: one page, one channel)"), ("general", "Simple: General"),
+          ("scouts", "Simple: Scouts"), ("staff", "Simple: Staff"), ("4wd", "Simple: 4WDing"), ("convoy", "Simple: Friends convoy"),
+          ("camping", "Simple: Caravan / camping"), ("advanced", "Advanced"))
 PROFILES = [("", "(the phone chooses)")] + [(x, x) for x in ("General", "Friends", "Security", "Firefighting", "Military",
                                                                "Emergency services", "Scouts", "Staff", "4WDing", "Friends convoy",
                                                                "Caravan / camping")]
@@ -290,7 +291,16 @@ FEATURES = (("array", "Channel array"), ("report", "Report to leaders"), ("tasks
 SETTINGS = (
     ("role", "Device role", ROLES, ""),
     ("lead", "Leads a team", YESNO, "Turns on Channel array, Report to leaders, Tasks and notes, Calendar and notes."),
-    ("group", "Group type", GROUPS, "Advanced, or Simple with its group type."),
+    ("group", "Group type", GROUPS, "Walkie (one page, one channel), Simple with its group type, or Advanced."),
+    ("wtak", "Walkie: YCC or TAK", (("", "(the phone chooses)"), ("0", "YCC (encrypted)"), ("1", "TAK (OpenMANET / TAK Vx talk group)")),
+     "Only for the Walkie group type. TAK: live voice on the OpenMANET / TAK Vx talk group, TAK contacts and chat (not encrypted)."),
+    ("conf", "Conference call", (("", "(the phone chooses: on in Walkie, off in Simple and Advanced)"), ("1", "On"), ("0", "Off")),
+     "Splits the big PTT: the lower third starts a live conference call everyone can join (not recorded)."),
+    ("vps", "Relay server address", None, "Optional internet relay (Cloud Server) as host:port. Walkie phones send everything "
+     "through it as well as the local network, so patchy links and other networks still get voice, messages and map points."),
+    ("vkey", "Relay server key", None, "The key the Relay admin screen gave this group or phone. Fetched, never in the APK."),
+    ("walkiePin", "Walkie: PIN for Advanced modes", None, "Only for the Walkie group type. Digits; when set, the phone asks for it "
+     "before leaving Walkie mode for Simple or Advanced. Leave empty for no PIN."),
     ("prof", "Profile", PROFILES, "The quick buttons and map points."),
     ("burst", "Voice", (("", "(the phone chooses)"), ("1", "Burst (recommended)"), ("0", "Live")), ""),
     ("anchored", "Anchored", (("", "(not set)"), ("1", "Yes: on stable power")), "Only for a device on mains power."),
@@ -314,7 +324,7 @@ SETTINGS = (
      "It can only READ radio data (neighbours, signal, layout), so it goes in the APK itself (stage 1) and the setup code."),
     ("roUse", "Phones use the read-only login", (("", "Yes (default)"), ("0", "No: keep it but don't use it")), ""),
 )
-NUMERIC = ("lead", "burst", "anchored", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "dataLock", "roUse")
+NUMERIC = ("lead", "wtak", "conf", "burst", "anchored", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "dataLock", "roUse")
 
 
 def _ro(who):

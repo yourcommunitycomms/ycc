@@ -10,7 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Top of the channels pages: Simple channels | Advanced channels. This is the same setting as the group type
+ * Top of the channels pages: Walkie | Simple channels | Advanced channels. This is the same setting as the group type
  * (Settings > Me): Simple is one private key, Public and the Cloud group; Advanced has A to H, DRYAD and the rest.
  */
 final class ChannelsSwitch {
@@ -21,8 +21,16 @@ final class ChannelsSwitch {
         float d = a.getResources().getDisplayMetrics().density;
         LinearLayout row = new LinearLayout(a);
         row.setPadding((int) (10 * d), (int) (6 * d), (int) (10 * d), 0);
+        Button walkie = tab(a, "Walkie", false);
         Button simple = tab(a, "Simple channels", simpleNow);
         Button adv = tab(a, "Advanced channels", !simpleNow);
+        walkie.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toWalkie(a);
+            }
+        });
+        row.addView(walkie, new LinearLayout.LayoutParams(0, (int) (46 * d), 0.8f));
         simple.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -48,6 +56,23 @@ final class ChannelsSwitch {
         b.setTextColor(on ? 0xff0f1f16 : 0xffffffff);
         if (on) b.getBackground().mutate().setColorFilter(0xfff0c75e, android.graphics.PorterDuff.Mode.SRC_ATOP);
         return b;
+    }
+
+    /** Walkie mode: the one-page home on channel A (the simplest). Nothing is deleted; switch back from its Settings. */
+    private static void toWalkie(final Activity a) {
+        new AlertDialog.Builder(a).setTitle("Walkie mode")
+                .setMessage("The simplest mode: one page with the map, a big round push-to-talk button, Status, Share "
+                        + "location, Add POI and Chat. One channel (A). Your other channels and settings are kept.\n\n"
+                        + "Back to Simple or Advanced from Walkie's Settings > Advanced modes.\n\nSwitch to Walkie?")
+                .setPositiveButton("Walkie", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface di, int w) {
+                        MainActivity.applyMode(a, Prefs.MODE_WALKIE);
+                        a.startActivity(new Intent(a, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+                        a.finish();
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private static void toAdvanced(final Activity a) {

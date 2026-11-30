@@ -154,7 +154,12 @@ every channel (hidden: no home button, no pinned PTT). Settings pages: Me, Chann
 and PTT, Alerts, Screen, Power and batteries, Location and privacy, Network, Security, Data and backups,
 Advanced and Region features (checklist, all off, More… for the obscure ones, an Advanced setup list),
 About and updates. The phone setup QR also carries role, group, lead, call + nameLock, anchored and
-features, and is applied without asking. A Permissions screen (Settings, and once at first start) checks and asks for
+features, and is applied without asking. **Walkie mode** (group "walkie", offered first: Walkie / Simple /
+Advanced) is the whole app on one page: map (compass North up / Compass up with speed, map controls for
+Street / Satellite / Topo, destination and tile download, zoom, show everyone, centre on me) and a big round
+PTT with Status, Share location, Add POI (9 favourite / recent icons + search) and Chat tiles; one channel,
+YCC (burst / live) or TAK (setup field "wtak"), no Fake GPS, data Always online, a one-page settings screen
+with "Advanced modes…" at the bottom behind an optional PIN (setup field "walkiePin"). A Permissions screen (Settings, and once at first start) checks and asks for
 everything with phone-maker power-saving instructions.
 
 **Contacts:** everyone heard with status colour, last seen, battery, distance and bearing, show on
@@ -912,6 +917,12 @@ Admin QR code text: `YCCADMIN1|host:port|KEY`. Admin packets use the relay's own
   (a remote).
 
 
+### Conference call (2026-11-30)
+
+Conference voice is ordinary VOICE_TO with the target callsign `#CONF` (no callsign can be it, so older apps drop it). Phones in the call play it and never record, resend or catch it up. The call is announced with plain chat text: `Conference call started by NAME [conf:ID]`, `NAME joined the conference call [conf:ID]` and `Conference call ended [conf:ID]` (ID = 12 hex digits); the starter's end note ends it for everyone.
+Presence flags byte: bit 4 = in a conference call, bit 5 = muted in it. A join request is a private chat message containing `[conf-invite]`.
+
+
 ### Bugs found while building this, and what to watch out for
 
 Each of these happened in the original build. Check for them in yours.
@@ -1081,3 +1092,7 @@ Each of these happened in the original build. Check for them in yours.
 sends is unknown, so the app shows the last raw value in Settings), OpenMANET / ATAK Vx voice, USB,
 network and intercom cameras, the possible-gunshots alert, crash detection, tunnel comms over a real
 router and the internet, internet radio streams, Reolink live video, sound and multi-camera alerts (tested against tools/fake-reolink only); cloud groups and the internet relay on a real server; Tesla Powerwall 2, Anker SOLIX and EcoFlow readers on real units; a real baked T.REX Arms map file; scanning QR codes with a real phone camera (Tools, cloud group Scan QR); spoken route stop announcements and protected meeting reminders going off on a real phone. Mesh testing (2026-11-24): Play audio, Echo Test, Map mesh and Mapping walk on real phones and a real mesh, real radio stream audio quality, and ListMeshNeighbors on a real node (field names read from the openmanetd 1.4.0 binary, emulators tested against a stand-in node). OpenMANET Mesh and the walker reading its own node (2026-11-25): finding "My mesh node" from the WiFi name assumes the node's access point is named after it (e.g. localnetHT01); tested only with a stand-in SSID and two stand-in nodes, so a real Heltec and a real phone's WiFi name (which needs location permission on Android 8.1+) are untested; nextHopMac in the mesh layout is a guess at the field name. Node login sharing (2026-11-25): offer / accept / sealed login / revoke tested between two API 34 emulators; the PIN-sealed QR scan and Android 4.x P-256 key making are untested; the shared password is kept in YCC's private app storage (not encrypted at rest with the Android Keystore yet). Read-only login (2026-11-25): installing it (rpcd login, ACL file, script, rpcd reload over /ubus) and reading with it are tested only against a stand-in /ubus on emulators, NOT on the real Pi or Heltec (no node writes until the owner says go); the rpcd ACL format and the ycc-ro-radio script are untested on real OpenWrt; the server Phone setup fields are in server/provision.py but not deployed. Finding my node by gateway is confirmed on the real mesh (S5 on the Pi 4, Nexus 7 on HT01, named from each node's web page title without a login); the real openmanetd ListMeshNeighbors answer has now been seen and is read (S5 with the admin login). Fixed 2026-11-25: on Android 5.1+ with mobile data on, a WiFi without internet was not used for the channel broadcasts (one-way: heard everyone, nobody heard it); multicast-only mode (netMode multicast) still sends on the default network. 2026-11-25: re-join on a WiFi address change is tested only as far as the WiFi-off/on case on emulators (same address, no re-join); a real change of network is untested until the next field test. USB Ethernet / two LANs (2026-11-26): only emulators (WiFi + their cellular eth0) tested; a real USB Ethernet adapter, Ethernet gateway detection and "Bridge my LANs" between two real LANs are untested.
+**Walkie mode (2026-11-30):** built and tested on emulators only (API 34 phone portrait and landscape, Android 4.1 portrait and landscape; wizard, setup code with a PIN, map controls, destination, Add POI, share, status, TAK switch). Not tried: pressing its PTT (quiet testing, no audio), TAK mode with real OpenMANET / TAK users, hardware and Bluetooth PTT from its page, floating PTT, the server Phone setup page's Walkie fields on a real phone, real phones. With Compass up the map's labels turn with the map.
+
+**Walkie relay, PTT mode, shrink arrow (2026-11-30):** tested on the emulator: settings, the 'relay off' state with an unreachable relay, the shrunk panel in portrait and landscape. Not tried: a real relay server carrying Walkie traffic, catch-up through it, pressing PTT in tap mode and the safety stop (quiet testing).
+**Conference call (2026-11-30):** UI tested on the emulator only (split button in Walkie and Advanced, the warning prompt, settings). Not tried: a real call between phones (quiet testing), echo with an open microphone on the loudspeaker (use a headset if it howls), the join bar and Mute / Leave states with a live call, through the relay.
