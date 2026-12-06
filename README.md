@@ -75,3 +75,7 @@ run it with port 47490 published, a volume on `/data` and `YCC_PASSWORD` set, th
 Emulators cannot see each other's broadcasts. Run `java relay/UdpRelay.java 47400 0.0.0.0` on the
 PC and set Extra peers `10.0.2.2:47400` in each emulator (and `<PC address>:47400` on real phones
 that should hear them).
+
+## Companion app: YCC OpenMANET Tools
+
+[YCC OpenMANET Tools](https://github.com/yourcommunitycomms/ycc-openmanet-tools) looks after OpenMANET nodes from a phone, and documents how to get the **Heltec HT-HD01 V2's USB-C Ethernet** working on OpenMANET (the GPIO bug and fix, and the SR9900's standard CDC-ECM mode on Android).
