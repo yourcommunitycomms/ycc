@@ -1998,6 +1998,19 @@ public final class SettingsActivity extends Activity {
             }
         });
         sec.addView(b, Math.min(1, sec.getChildCount())); // under the page heading
+        // Browser screen (car): its settings and address, shown while the Advanced and Region feature is ticked.
+        Button bs = new Button(this);
+        bs.setTag("browserScreen");
+        bs.setAllCaps(false);
+        bs.setText("Browser screen (car): address, PIN, view…");
+        bs.setVisibility(prefs.menuOn(BrowserScreen.FEATURE) ? View.VISIBLE : View.GONE);
+        bs.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new android.content.Intent(SettingsActivity.this, BrowserScreenActivity.class));
+            }
+        });
+        sec.addView(bs, Math.min(2, sec.getChildCount()));
     }
 
     /**
@@ -2165,6 +2178,12 @@ public final class SettingsActivity extends Activity {
                 public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
                     prefs.setMenuOn(k, on);
                     if ("streams".equals(k) && !on) StreamsActivity.stopPlayer();
+                    if (BrowserScreen.FEATURE.equals(k)) {
+                        if (on) BrowserScreen.warnOnEnable(SettingsActivity.this);
+                        else BrowserScreen.sync(SettingsActivity.this);
+                        View bs = findViewById(R.id.sec_network).findViewWithTag("browserScreen");
+                        if (bs != null) bs.setVisibility(on ? View.VISIBLE : View.GONE);
+                    }
                     if (on) AdvancedSetup.offerForFeature(SettingsActivity.this, k);
                 }
             });

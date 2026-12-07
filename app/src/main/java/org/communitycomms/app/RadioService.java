@@ -1835,6 +1835,17 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                 ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS;
             }
         });
+        BrowserScreen.sync(this); // Browser screen (car), if ticked: runs while this service runs
+    }
+
+    /** Shows the notification again (the Browser screen address line came or went). */
+    public void refreshNotification() {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (instance == RadioService.this) goForeground(status);
+            }
+        });
     }
 
     @Override
@@ -1897,6 +1908,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
 
     @Override
     public void onDestroy() {
+        BrowserScreen.stop();
         ReolinkMonitor.release("bg");
         BatteryMonitor.release("bg");
         unregisterReceiver(screenWatch);
@@ -4493,6 +4505,8 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         } else {
             b = new Notification.Builder(this);
         }
+        String car = BrowserScreen.notificationLine(this);
+        if (car != null) b.setSubText(car);
         return b.setContentTitle(getString(R.string.app_name))
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_radio)

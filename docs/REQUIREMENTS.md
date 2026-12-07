@@ -100,3 +100,4 @@ ALL-FEATURES.txt the one-list summary, PROTOCOL.md the wire format, UPDATES.md t
 - Real-hardware tests listed at the end of known-issues.md (FalconClaw PTT, cameras, gunshot alert, crash
   detection, tunnel and internet relay on real networks, cloud groups on a real relay, Powerwall / Anker /
   EcoFlow units, a real T.REX file, QR scanning with a phone camera).
+- 2026-12-07: Browser screen: view-only web mirror (map / commander / follow) for a car browser, plain HTTP on port 8650, optional PIN, refresh 1/2/5 s, address + QR in Settings > Network, off by default (Advanced and Region features).

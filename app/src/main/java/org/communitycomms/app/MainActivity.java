@@ -548,6 +548,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     @Override
     protected void onResume() {
         super.onResume();
+        BrowserScreen.sync(this); // a setup QR code may have ticked the Browser screen
         meshBannerUi.removeCallbacks(meshBannerTick);
         meshBannerUi.post(meshBannerTick);
         handler.removeCallbacks(confTick);
@@ -1948,6 +1949,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     private String shortStatus() {
         int s = prefs.status();
+        if (service != null && service.stealthFromVolume()) return "Available · stealth (" + quietWord(this) + ": voice to Chat)";
         return s == 1 ? "Away" : s == 2 ? "Stealth" : "Available";
     }
 
@@ -5520,6 +5522,29 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     private int shownStatus = -2;
 
+    /** Quiet only because the volume (or silent / vibrate) is down: ringer back to normal, radio volume to 2/3. */
+    static void turnVolumeUp(android.app.Activity a) {
+        android.media.AudioManager am = (android.media.AudioManager) a.getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        int st = org.communitycomms.app.audio.AudioLevels.voiceStream;
+        try {
+            if (am.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL)
+                am.setRingerMode(android.media.AudioManager.RINGER_MODE_NORMAL);
+        } catch (SecurityException e) { // Do not Disturb: Android keeps that for the person
+            Toast.makeText(a, "Turn silent / Do not Disturb off in Android first", Toast.LENGTH_LONG).show();
+        }
+        int max = am.getStreamMaxVolume(st);
+        am.setStreamVolume(st, Math.max(1, max * 2 / 3), android.media.AudioManager.FLAG_SHOW_UI);
+    }
+
+    /** "Volume 0" / "Silent" / "Vibrate": why the phone is quiet while the chosen status is not Stealth. */
+    static String quietWord(android.content.Context c) {
+        android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(AUDIO_SERVICE);
+        int ringer = am == null ? android.media.AudioManager.RINGER_MODE_NORMAL : am.getRingerMode();
+        return ringer == android.media.AudioManager.RINGER_MODE_VIBRATE ? "Vibrate"
+                : ringer == android.media.AudioManager.RINGER_MODE_SILENT ? "Silent" : "Volume 0";
+    }
+
     private void renderStatus() {
         int s = service == null ? prefs.status() : service.radioStatus();
         boolean vol = service != null && service.stealthFromVolume();
@@ -5545,17 +5570,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             b.setNeutralButton("Turn the volume up", new android.content.DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(android.content.DialogInterface d, int w) {
-                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                    if (am == null) return;
-                    int st = org.communitycomms.app.audio.AudioLevels.voiceStream;
-                    try {
-                        if (am.getRingerMode() != android.media.AudioManager.RINGER_MODE_NORMAL)
-                            am.setRingerMode(android.media.AudioManager.RINGER_MODE_NORMAL);
-                    } catch (SecurityException e) { // Do not Disturb: Android keeps that for the person
-                        Toast.makeText(MainActivity.this, "Turn silent / Do not Disturb off in Android first", Toast.LENGTH_LONG).show();
-                    }
-                    int max = am.getStreamMaxVolume(st);
-                    am.setStreamVolume(st, Math.max(1, max * 2 / 3), android.media.AudioManager.FLAG_SHOW_UI);
+                    turnVolumeUp(MainActivity.this);
                 }
             });
         }

@@ -58,12 +58,25 @@ public final class HdMods {
             + "  if grep -q 'uci get ' \"$f\"; then [ -f \"$f.orig\" ] || cp -p \"$f\" \"$f.orig\"; sed -i 's/uci get /uci -q get /g' \"$f\"; ch=1; fi\n"
             + "done\n"
             + "for o in applied config; do [ -n \"$(uci -q get system.@system[0].$o)\" ] || { uci set system.@system[0].$o=0; uci commit system; ch=1; }; done\n"
+            // no target on a clean flash: checkkey then treats it as "usb" and, once the pins are right, moves the Ethernet
+            // port to the USB-C chip at every start. Keep the RJ45 socket unless USB was chosen.
+            + "[ -n \"$(uci -q get system.@system[0].target)\" ] || { uci set system.@system[0].target=eth; uci commit system; }\n"
+            // Pins (kernel 6.6 numbers GPIO n as 512+n): Heltec's OpenMANET checkkey reads the button on 550 (GPIO38, an
+            // unused pin that always reads 1, so the button never worked) and drives the Ethernet/USB switch on 551 (GPIO39,
+            // the HaLow chip's BUSY line). The stock firmware uses GPIO14 for the button and GPIO15 for the switch: 526 / 527.
+            + "f=/ht-service/checkkey\n"
+            + "if grep -qi 'ht-hd01-v2' /tmp/sysinfo/board_name 2>/dev/null && [ -f \"$f\" ] && grep -qE '^PIN=550|gpio 551 ' \"$f\"; then\n"
+            + "  [ -f \"$f.orig\" ] || cp -p \"$f\" \"$f.orig\"; sed -i -e 's/^PIN=550/PIN=526/' -e 's/gpio 551 /gpio 527 /g' \"$f\"; ch=1; pins=1\n"
+            + "fi\n"
             + "if [ \"$ch\" = 1 ]; then\n"
-            + "  for p in checkkey checkstatus; do pids=$(pgrep -f /ht-service/$p); [ -n \"$pids\" ] && { kill $pids; /ht-service/$p >/dev/null 2>&1 & }; done\n"
-            + "  logger -t ycc-hd01 \"fixed the Heltec scripts' fractional sleeps (log flood, high load)\"\n"
-            + "fi";
+            + "  for p in checkkey:checkkey checkstatus:checkstat; do n=${p%%:*}; pids=$(pgrep -f \"^/bin/sh /ht-service/$n\"); [ -n \"$pids\" ] && { kill $pids; sleep 1; /etc/init.d/${p##*:} restart; }; done\n"
+            + "  [ \"$pins\" = 1 ] || logger -t ycc-hd01 \"fixed the Heltec scripts' fractional sleeps (log flood, high load)\"\n"
+            + "fi\n"
+            // let go of the HaLow chip's BUSY line (only once nothing drives it any more)
+            + "grep -q 'gpio 551 ' /ht-service/checkkey 2>/dev/null || { [ -d /sys/class/gpio/gpio551 ] && echo 551 > /sys/class/gpio/unexport; }\n"
+            + "[ \"$pins\" = 1 ] && logger -t ycc-hd01 \"fixed the Heltec button script's pins (button GPIO14, Ethernet/USB switch GPIO15)\"";
     static final String SLEEP_UNDO = "for f in " + HT_FILES + "; do [ -f $f.orig ] && cp -p $f.orig $f; done; "
-            + "for p in checkkey checkstatus; do pids=$(pgrep -f /ht-service/$p); [ -n \"$pids\" ] && { kill $pids; /ht-service/$p >/dev/null 2>&1 & }; done";
+            + "for p in checkkey:checkkey checkstatus:checkstat; do n=${p%%:*}; pids=$(pgrep -f \"^/bin/sh /ht-service/$n\"); [ -n \"$pids\" ] && { kill $pids; sleep 1; /etc/init.d/${p##*:} restart; }; done";
 
     /** Turns the Heltec script fix on (rc.local block + run it now) or off (block removed, original scripts put back now). */
     static void sleepFix(UbusApi u, boolean on) throws Exception {
@@ -78,7 +91,8 @@ public final class HdMods {
         if (target % 60 != 0) target += 60 - target % 60;
         java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"));
         c.setTimeInMillis(target * 1000L); // the node's local wall clock counted as if it were UTC
-        String cmd = on ? "sed -n '/^" + start(SLEEP_FIX) + "/,/^" + end(SLEEP_FIX) + "/p' " + CustomizeOm.RCLOCAL + " | sh" : SLEEP_UNDO;
+        // No '#' in the command: BusyBox crond cuts a crontab line at the first '#', so '/^# >>> ...' never ran.
+        String cmd = on ? "sed -n '/>>> YCC " + SLEEP_FIX + "/,/<<< YCC " + SLEEP_FIX + "/p' " + CustomizeOm.RCLOCAL + " | sh" : SLEEP_UNDO;
         String line = c.get(java.util.Calendar.MINUTE) + " " + c.get(java.util.Calendar.HOUR_OF_DAY) + " " + c.get(java.util.Calendar.DAY_OF_MONTH)
                 + " " + (c.get(java.util.Calendar.MONTH) + 1) + " * " + cmd + "; sed -i '/" + FIX_NOW_TAG + "/d' " + HalowToggle.CRONTAB
                 + " # " + FIX_NOW_TAG + " (YCC: Heltec script fix " + (on ? "now" : "undo") + ", one-off)";
@@ -103,7 +117,7 @@ public final class HdMods {
     static final class State {
         String board = "", error, info = "";
         int wifiMode = -1; // CustomizeOm.MODE_*
-        boolean halowToo, quiet, quiet2, ntp, dns, mdns, halowUp, oldSvc, usb, omdGuard, sleepFix;
+        boolean halowToo, quiet, quiet2, ntp, dns, mdns, halowUp, oldSvc, usb, omdGuard, sleepFix, sleepFixOld, pinsFixed;
         String load = "";
     }
 
@@ -170,8 +184,10 @@ public final class HdMods {
                         + "once a second, the load sits at 3-4, and useful log lines are pushed out. Two settings a clean flash lacks "
                         + "add \"Entry not found\" lines too. On: the sleeps become 1 second, those lookups go quiet, the two settings "
                         + "are set, and the scripts restart. Runs about a minute after you turn it on and at every start-up, so it "
-                        + "comes back by itself after a reflash. The button still works (checked once a second). Off puts the "
-                        + "original scripts back.");
+                        + "comes back by itself after a reflash. The button still works (checked once a second). It also fixes "
+                        + "the pins: Heltec's script reads the button on an unused pin (so the button did nothing) and drives the "
+                        + "Ethernet/USB switch on a HaLow chip pin; they become GPIO14 and GPIO15 as in Heltec's own firmware. "
+                        + "Off puts the original scripts back.");
 
         box.addView(head(a, "HaLow (radio silence)"));
         final Switch sHalow = sw(a, box, "HaLow radio off",
@@ -184,25 +200,97 @@ public final class HdMods {
         box.addView(halowWhy);
 
         box.addView(head(a, "Port"));
-        final Switch sUsb = sw(a, box, "Use the USB port instead of Ethernet (disabled for now)",
-                "Heltec's eth/usb setting (the button's short press). Disabled: it appears present, but USB Ethernet does not "
-                        + "work with the OpenMANET firmware yet. If a node is found set to USB, this switch can only put it back to Ethernet.");
+        final Switch sUsb = sw(a, box, "Use the USB-C port instead of the Ethernet socket",
+                "Heltec's eth/usb setting (the button's short press). On: the node's Ethernet moves from the RJ45 socket to the "
+                        + "USB-C port, where a computer sees a USB network adapter (CoreChips SR9900) and gets an address from the node. "
+                        + "The RJ45 socket stops working while this is on. Windows needs the SR9900 driver (Heltec's download); Linux "
+                        + "may need a driver too (untested); phones: see below. Needs \"Fix Heltec's button scripts\" on first (it fixes the pins).");
         sUsb.setEnabled(false);
-        final TextView usbWhy = text(a, "? Why is this disabled (tap)");
+        final TextView usbWhy = text(a, "? About the USB-C port (tap)");
         usbWhy.setTextColor(0xff90caf9);
         usbWhy.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(a).setTitle("USB port: disabled for now")
-                        .setMessage("Though the eth/usb option appears present on the HT-HD01 V2, USB Ethernet support does not appear "
-                                + "to work with the OpenMANET firmware yet.\n\nTested 2026-11-27 with a known data cable to a phone and to a PC: "
-                                + "in USB mode neither side saw any USB device (the node's USB controller saw no activity at all), and the "
-                                + "Ethernet port kept working anyway. The USB-C port is in practice power only.\n\n"
-                                + "So the switch is off for now. If a node is found already set to USB, you can switch it back to Ethernet here.")
+                new AlertDialog.Builder(a).setTitle("USB-C port")
+                        .setMessage("The HT-HD01 V2 has a USB network chip (CoreChips SR9900) behind its USB-C port. A switch pin "
+                                + "(GPIO15) routes the node's one Ethernet port either to the RJ45 socket or to that chip.\n\n"
+                                + "Heltec's OpenMANET scripts drive the wrong pin (GPIO39, which belongs to the HaLow chip) and read "
+                                + "the button on an unused pin, so on OpenMANET 1.8.1 the USB-C port acted as power only and the button "
+                                + "did nothing. \"Fix Heltec's button scripts\" now corrects both (button GPIO14, switch GPIO15, as in "
+                                + "Heltec's own firmware). Tested 2026-12-06 on a node: the PC saw the adapter, got an address and "
+                                + "reached the node over USB.\n\n"
+                                + "Computers: Windows needs the SR9900 driver from Heltec (resource.heltec.cn, HT-HD01_V2/driver); "
+                                + "Linux is untested (its sr9700 / sr9800 drivers may not cover this chip). Android phones: see \"This phone's USB-C\" below (works natively on a Pixel 8).\n\n"
+                                + "While USB is on, the RJ45 socket does not work. A phone reaching this node over that cable loses "
+                                + "it; one on the node's WiFi or over the mesh keeps it and can switch back.")
                         .setPositiveButton("OK", null).show();
             }
-        });
-        box.addView(usbWhy);
+        });        box.addView(usbWhy);
+
+        // This phone's own USB-C: the node as wired Ethernet (HdUsb)
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            box.addView(head(a, "This phone's USB-C"));
+            final TextView usbSt = text(a, HdUsb.status(a));
+            usbSt.setTextSize(13);
+            box.addView(usbSt);
+            LinearLayout ur = new LinearLayout(a);
+            Button useEth = btn(a, ur, "Use it as Ethernet");
+            Button usbRefresh = btn(a, ur, "Refresh");
+            box.addView(ur);
+            useEth.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    HdUsb.request(a);
+                    usbSt.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            usbSt.setText(HdUsb.status(a));
+                        }
+                    }, 8000);
+                }
+            });
+            usbRefresh.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    usbSt.setText(HdUsb.status(a));
+                }
+            });
+            final android.content.SharedPreferences hp = HdUsb.prefs(a);
+            final CheckBox cAuto = new CheckBox(a);
+            cAuto.setText("When a node is plugged in, switch it without asking");
+            cAuto.setChecked(hp.getBoolean(HdUsb.P_AUTO, false));
+            cAuto.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton b, boolean on) {
+                    hp.edit().putBoolean(HdUsb.P_AUTO, on).apply();
+                }
+            });
+            box.addView(cAuto);
+            final CheckBox cBoot = new CheckBox(a);
+            cBoot.setText("Also at phone start-up (off by default)");
+            cBoot.setChecked(hp.getBoolean(HdUsb.P_BOOT, false));
+            cBoot.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton b, boolean on) {
+                    hp.edit().putBoolean(HdUsb.P_BOOT, on).apply();
+                    if (on) new AlertDialog.Builder(a).setTitle("At phone start-up")
+                            .setMessage("When the phone starts with a node on its USB-C, YCC switches it to Ethernet by itself. "
+                                    + "That needs the USB permission to stick: the next time Android asks which app opens the "
+                                    + "HT-HD01, pick YCC and tick \"Always\". Without it, YCC leaves a notification to tap.")
+                            .setPositiveButton("OK", null).show();
+                }
+            });
+            box.addView(cBoot);
+            TextView uh = text(a, "1. Apply \"Fix Heltec's button scripts\" (above) to the node.\n"
+                    + "2. Plug the node's USB-C into the phone: the phone powers it. Wait for it to finish booting (a few minutes).\n"
+                    + "3. Turn on USB Ethernet mode: the USB-C switch above, or press the node's button for 1-2 seconds "
+                    + "(a short press only: longer holds do other things).\n"
+                    + "4. Tap Use it as Ethernet (or Android asks when it is plugged in).\n"
+                    + "Tested on a Pixel 8. Phones without a USB Ethernet driver show no Ethernet network.");
+            uh.setTextSize(12);
+            uh.setTextColor(0xffb0bec5);
+            box.addView(uh);
+        }
 
         ScrollView sv = new ScrollView(a);
         sv.addView(box);
@@ -243,7 +331,7 @@ public final class HdMods {
                                 sDns.setChecked(!s.dns);
                                 sMdns.setChecked(!s.mdns);
                                 sUsb.setChecked(s.usb);
-                                sUsb.setEnabled(s.usb); // only to put a node back to Ethernet
+                                sUsb.setEnabled(s.usb || s.pinsFixed); // without the pin fix: only back to Ethernet
                                 sLock.setChecked(s.omdGuard);
                                 sFix.setChecked(s.sleepFix);
                                 sHalow.setChecked(!s.halowUp);
@@ -362,7 +450,7 @@ public final class HdMods {
         });
 
         // each switch: confirm, change, re-read (or snap back on Cancel)
-        final String[] what = {"LED and button monitor off", "Time sync (NTP) off", "DNS off", "mDNS off", "USB port instead of Ethernet",
+        final String[] what = {"LED and button monitor off", "Time sync (NTP) off", "DNS off", "mDNS off", "USB-C port instead of the Ethernet socket",
                 "HaLow radio off", "Clear a stale openmanetd lock at start-up", "Fix Heltec's button scripts"};
         for (int i = 0; i < sws.length; i++) {
             final int k = i;
@@ -377,7 +465,7 @@ public final class HdMods {
                         quietSet[0] = false;
                         return;
                     }
-                    if (k == 4 && on) { // USB: disabled for now, only back to Ethernet
+                    if (k == 4 && on && !cur[0].pinsFixed) { // USB needs the pin fix first
                         quietSet[0] = true;
                         b.setChecked(false);
                         quietSet[0] = false;
@@ -591,6 +679,14 @@ public final class HdMods {
                 s.quiet2 = s.quiet && rc.contains("( sleep 120; /etc/init.d/checkkey stop"); // installed before the 3-minute change
                 s.omdGuard = rc.contains(start(OMD_LOCK));
                 s.sleepFix = rc.contains(start(SLEEP_FIX));
+                s.sleepFixOld = s.sleepFix && !rc.contains("PIN=526"); // set before the pin fix: switch it off and on
+                String ck = null;
+                try {
+                    ck = CustomizeOm.read(u, "/ht-service/checkkey");
+                } catch (UbusApi.UbusException e) { // not readable with this login: go by the start-up block
+                    ck = s.sleepFix && !s.sleepFixOld ? "gpio 527 " : null;
+                }
+                s.pinsFixed = ck != null && ck.contains("gpio 527 ") && !ck.contains("gpio 551 ");
                 JSONObject init = u.call("luci", "getInitList", null);
                 s.ntp = enabled(init, "sysntpd");
                 s.mdns = enabled(init, "avahi-daemon");
@@ -613,7 +709,8 @@ public final class HdMods {
                         + "\nLED/button monitor: " + (s.quiet ? (s.quiet2 ? "stops 2 min after start (old setting: switch it off and on to make it 3 min)" : "stops 3 min after start") : "always on")
                         + " · NTP " + (s.ntp ? "on" : "off") + " · DNS " + (s.dns ? "on" : "off") + " · mDNS " + (s.mdns ? "on" : "off")
                         + "\nPort in use: " + (s.usb ? "USB" : "Ethernet") + " · openmanetd lock guard " + (s.omdGuard ? "on" : "off")
-                        + " · Heltec script fix " + (s.sleepFix ? "on" : "off");
+                        + " · Heltec script fix " + (s.sleepFix ? (s.sleepFixOld ? "on (old version without the pin fix: switch it off and on)" : "on") : "off")
+                        + (s.pinsFixed ? "" : " · button pins NOT fixed (USB switching off)");
                 return null;
             }
         });
@@ -719,7 +816,8 @@ public final class HdMods {
             return null;
         }
         if (k == 4) {
-            // What Heltec's button does: system.@system[0].target = usb / eth; checkkey sets the switch pin (GPIO 551) from
+            // What Heltec's button does: system.@system[0].target = usb / eth; checkkey sets the switch pin (GPIO15, sysfs 527
+            // once "Fix Heltec's button scripts" has corrected Heltec's 551) from
             // it when it starts, so restarting checkkey applies it now and every boot applies it again.
             JSONObject sy = systemSection(u);
             if (sy == null) return "no system settings found";

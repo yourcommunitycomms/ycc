@@ -48,6 +48,7 @@ public final class CommsApp extends Application {
         FloatingPtt.install(this); // floating PTT button over other apps (off by default)
         registerActivityLifecycleCallbacks(new ScreenAwake()); // never let the screen sleep (off by default)
         ScreenAwake.load(this);
+        registerActivityLifecycleCallbacks(new BrowserScreen.Tracker()); // Browser screen "Follow": which YCC screen shows
         HalowWindows.arm(this); // phone-controlled radio windows: the next start / end alarm
     }
 

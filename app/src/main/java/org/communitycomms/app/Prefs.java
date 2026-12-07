@@ -694,7 +694,7 @@ public final class Prefs {
      * code ("menus": the keys to turn on). Most people never need these.
      */
     public static final String[] MENU_KEYS = {"array", "report", "tasks", "nomad", "vicemergency", "trains", "stopnames", "artc", "atak", "cast", "calendar", "relayadmin", "bluetti", "trex",
-            "cloud", "openmanet", "streams", "meshctl", "testaudio", "echotest", "meshmap"};
+            "cloud", "openmanet", "streams", "meshctl", "testaudio", "echotest", "meshmap", "browser"};
     public static final String[] MENU_LABELS = {"Channel array", "Report to leaders", "Tasks and notes", "Project NOMAD",
             "VicEmergency alerts on the map", "Melbourne trains preset (in Trains on the map)", "Load station names button (live trains)", "ARTC rail network on the map", "TAK items in the map menu (map files, export, map source)", "Cast screen to TV (Google TV, Chromecast)", "Calendar and notes (mine, team, both; notes with pictures)",
             "Relay admin (add and remove the Cloud Server's sites, remotes and cloud groups; needs its admin key)",
@@ -706,12 +706,13 @@ public final class Prefs {
             "Mesh controller (change every OpenMANET node's HaLow channel, mesh name and password; needs the nodes' login)",
             "Play audio to channel (a radio stream or audio files sent as live voice, for testing the mesh)",
             "Echo Test (this phone answers test calls with a link report and plays them back)",
-            "Map mesh and Mapping walk (coverage map from a fixed station; live link status while walking)"};
+            "Map mesh and Mapping walk (coverage map from a fixed station; live link status while walking)",
+            "Browser screen (view-only web page of the map or commander screen for a car's browser on this network)"};
     /** Mesh testing tools (Settings > Advanced and Region features > Mesh testing). */
     public static final String[] FEATURES_MESHTEST = {"testaudio", "echotest", "meshmap"};
 
     /** Advanced and Region features, grouped (all keys are in MENU_KEYS; all off by default). */
-    public static final String[] FEATURES_ADVANCED = {"array", "report", "tasks", "calendar", "bluetti", "cast", "relayadmin", "cloud", "trex"};
+    public static final String[] FEATURES_ADVANCED = {"array", "report", "tasks", "calendar", "bluetti", "cast", "browser", "relayadmin", "cloud", "trex"};
     public static final String[] FEATURES_REGION = {"vicemergency", "trains", "stopnames", "artc"};
     public static final String[] FEATURES_MORE = {"nomad", "atak", "streams"};
     /** Shown in their own group (were under More…, where the Mesh controller was easy to lose). */

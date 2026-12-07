@@ -93,6 +93,13 @@ public final class TileMapView extends View {
         onBlankArea = l;
     }
 
+    /** Tiles still being fetched (the Browser screen waits a moment for them before drawing an offscreen picture). */
+    public boolean loading() {
+        synchronized (missing) {
+            return !queued.isEmpty();
+        }
+    }
+
     public boolean hasOnline() {
         return onlineUrl != null;
     }

@@ -46,7 +46,7 @@
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
     <!-- Clear all data on an APK stamped by a LAN server: Android is asked to uninstall the app too (the person confirms). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <!-- Android 4.1â€“4.3 need this to write the app's own folder on external storage; up to Android 9
+    <!-- Android 4.1Ã¢â‚¬â€œ4.3 need this to write the app's own folder on external storage; up to Android 9
          it is also asked for (only then) when Settings > Tools saves a QR picture to Pictures/YCC. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -66,6 +66,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />
+        </intent>
+        <!-- updates go to Android's own package installer, not to a file manager that claims APKs -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
         </intent>
     </queries>
 
@@ -132,6 +137,25 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <!-- HT-HD01 V2 on the phone's USB-C: offer to use it as wired Ethernet (HdUsb). -->
+        <activity
+            android:name=".HdUsb$AttachActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/hdusb_filter" />
+        </activity>
+        <receiver android:name=".HdUsb$Boot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".MediaButtons$Receiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
@@ -165,6 +189,7 @@
         <activity android:name=".RelayAdminActivity" android:exported="false" />
         <activity android:name=".MeshControllerActivity" android:exported="false" />
         <activity android:name=".MeshTestingActivity" android:exported="false" android:windowSoftInputMode="stateHidden" />
+        <activity android:name=".BrowserScreenActivity" android:exported="false" android:windowSoftInputMode="stateHidden" />
         <activity android:name=".MeshRadioActivity" android:exported="false" />
         <activity android:name=".OpenManetSettingsActivity" android:exported="false" />
         <activity android:name=".ChannelsActivity" android:exported="false" />
@@ -194,7 +219,7 @@
             android:exported="true"
             android:label="Data"
             android:launchMode="singleTask">
-            <!-- "Share â†’ Send on Your Community Communications" from the gallery, a screenshot, a file manager. -->
+            <!-- "Share Ã¢â€ â€™ Send on Your Community Communications" from the gallery, a screenshot, a file manager. -->
             <intent-filter android:label="Send on Your Community Communications">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

@@ -3,13 +3,15 @@
 
 GET, HEAD, PUT, MKCOL (and OPTIONS) under YCC_ROOT (default /data), served as /YCC/...
 Basic auth with YCC_USER / YCC_PASSWORD. Map tiles (/YCC/Maps cache/) and the app download
-(/YCC/Updates/YCC.apk) can be read without a login, because ATAK map sources and a phone's
+(/YCC/Updates/YCC.apk), and the USB Ethernet helper app (/YCC/Updates/usbeth/), can be read without a login, because ATAK map sources and a phone's
 browser cannot log in. Everything else, and every upload, needs the login.
 /webadmin is a management page (admin.py) behind the same login; / and /admin redirect to it.
 """
+import base64
 import hmac
 import html
 import os
+import re
 import secrets
 import sys
 import threading
@@ -224,6 +226,8 @@ class H(SimpleHTTPRequestHandler):
         return p is not None and (p.startswith(os.path.join(ROOT, "YCC", "Maps cache") + os.sep)
                                   or p == os.path.join(ROOT, "YCC", "Updates", "YCC.apk")
                                   or p == os.path.join(ROOT, "YCC", "Updates", "version.txt")  # the app's update check
+                                  # the YCC USB Ethernet helper app and its update check (files only, never listed)
+                                  or (p.startswith(os.path.join(ROOT, "YCC", "Updates", "usbeth") + os.sep) and os.path.isfile(p))
                                   or provision.public_file(p))
 
     def personal_dir(self, p):

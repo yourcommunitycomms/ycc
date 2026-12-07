@@ -54,6 +54,36 @@ public final class LanNet {
         } catch (RuntimeException e) {
             android.util.Log.w("LanNet", "cannot request the WiFi network: " + e.getMessage());
         }
+        // The same for wired Ethernet (an HT-HD01 on the phone's USB-C: Android makes an Ethernet network that has no
+        // validated internet, so it is never the default; this keeps it up and usable for the app's mesh traffic).
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            android.net.NetworkRequest req = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+                    .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
+            cm.requestNetwork(req, new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(android.net.Network n) {
+                    heldEth = n;
+                }
+
+                @Override
+                public void onLost(android.net.Network n) {
+                    if (n.equals(heldEth)) heldEth = null;
+                }
+            });
+        } catch (RuntimeException e) {
+            android.util.Log.w("LanNet", "cannot request the Ethernet network: " + e.getMessage());
+        }
+    }
+
+    /** The Ethernet network held by our own request (USB-C node), or null. */
+    private static volatile android.net.Network heldEth;
+
+    /** The wired Ethernet network (e.g. an HT-HD01 on USB-C) if Android has one up, else null. */
+    public static android.net.Network ethernet() {
+        return heldEth;
     }
     static boolean privateV4(String host) {
         String[] p = host.split("\\.");

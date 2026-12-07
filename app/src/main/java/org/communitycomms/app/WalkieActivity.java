@@ -208,6 +208,8 @@ public final class WalkieActivity extends Activity {
             t.setSingleLine(!land);
             t.setPadding(dp(8), dp(4), dp(8), dp(4));
         }
+        miniStatus.setSingleLine(false); // "Stealth" over "Volume 0" when the volume is down
+        miniStatus.setMaxLines(2);
         miniStatus.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -895,6 +897,10 @@ public final class WalkieActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (needsMic()) startActivity(new Intent(WalkieActivity.this, PermissionsActivity.class));
+                else if (quietFromVolume()) {
+                    MainActivity.turnVolumeUp(WalkieActivity.this);
+                    renderTiles();
+                }
             }
         });
         box.addView(statusLine, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -912,7 +918,19 @@ public final class WalkieActivity extends Activity {
                 "Away: with the screen off the phone sleeps and checks in by itself"};
         int cur = 0;
         for (int i = 0; i < codes.length; i++) if (codes[i] == prefs.status()) cur = i;
-        new AlertDialog.Builder(this).setTitle("My status")
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        if (quietFromVolume()) {
+            // (a message would hide the list, so the title says it)
+            b.setPositiveButton("Turn the volume up", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface di, int w) {
+                    MainActivity.turnVolumeUp(WalkieActivity.this);
+                    renderTiles();
+                }
+            });
+        }
+        b.setTitle(quietFromVolume() ? "Stealth while " + MainActivity.quietWord(this).toLowerCase(java.util.Locale.US)
+                + ": voice to Chat" : "My status")
                 .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface di, int which) {
@@ -978,6 +996,12 @@ public final class WalkieActivity extends Activity {
         renderTiles();
     }
 
+    /** Stealth only because the volume (or silent / vibrate) is all the way down, not a status picked. */
+    private boolean quietFromVolume() {
+        RadioService s = RadioService.instance();
+        return s != null && s.stealthFromVolume();
+    }
+
     private boolean sharing() {
         if (prefs.walkieTak()) return prefs.atakPosition();
         RadioService s = RadioService.instance();
@@ -986,9 +1010,12 @@ public final class WalkieActivity extends Activity {
 
     private void renderTiles() {
         int st = prefs.status();
+        boolean quiet = quietFromVolume();
         statusTile.title = st == RadioEngine.STATUS_AWAY ? "Away" : st == RadioEngine.STATUS_STEALTH ? "Busy" : "Available";
-        statusTile.sub = "Status";
-        statusTile.dot = st == RadioEngine.STATUS_AWAY ? 0xffffd54f : st == RadioEngine.STATUS_STEALTH ? 0xffff7043 : GREEN;
+        // Volume all the way down: the phone is really in stealth (voice goes to Chat), so say so beside Available.
+        statusTile.sub = quiet ? "Stealth: " + MainActivity.quietWord(this) : "Status";
+        statusTile.subColour = quiet ? 0xffffb74d : GREY_TEXT;
+        statusTile.dot = quiet ? 0xffffb74d : st == RadioEngine.STATUS_AWAY ? 0xffffd54f : st == RadioEngine.STATUS_STEALTH ? 0xffff7043 : GREEN;
         boolean sh = sharing();
         shareTile.title = "Location";
         boolean takMode = prefs.walkieTak();
@@ -1002,9 +1029,10 @@ public final class WalkieActivity extends Activity {
         poiTile.invalidate();
         chatTile.invalidate();
         if (miniStatus != null) { // the shrunk panel: status colour box, Chat with its count
-            miniStatus.setText(statusTile.title);
+            miniStatus.setText(quiet ? "Stealth\n" + MainActivity.quietWord(this) : statusTile.title);
+            miniStatus.setTextSize(quiet ? 14 : 16);
             miniStatus.setTextColor(st == RadioEngine.STATUS_AVAILABLE ? 0xff0f1f16 : Color.WHITE);
-            miniStatus.setBackgroundDrawable(round(st == RadioEngine.STATUS_AWAY ? 0xff6b7480 : st == RadioEngine.STATUS_STEALTH ? 0xffe0902a : 0xff4caf50, dp(12), 0));
+            miniStatus.setBackgroundDrawable(round(quiet ? 0xffffb74d : st == RadioEngine.STATUS_AWAY ? 0xff6b7480 : st == RadioEngine.STATUS_STEALTH ? 0xffe0902a : 0xff4caf50, dp(12), 0));
             miniChat.setText(n > 0 ? "Chat " + (n > 99 ? "99+" : String.valueOf(n)) : "Chat");
             miniChat.setTextColor(Color.WHITE);
             miniChat.setBackgroundDrawable(round(n > 0 ? 0xffc62828 : TILE, dp(12), TILE_EDGE));
@@ -1101,6 +1129,7 @@ public final class WalkieActivity extends Activity {
         RadioEngine e = s.engine();
         if (e != null) for (RadioEngine.Station st : e.stations()) if (st.isTalking(now)) talking.add(st.name);
         if (!talking.isEmpty()) return android.text.TextUtils.join(", ", talking) + " is talking…";
+        if (quietFromVolume()) return MainActivity.quietWord(this) + ": voice goes to Chat (tap to turn up)";
         if (prefs.status() == RadioEngine.STATUS_STEALTH) return "Busy: quiet, voice is saved in Chat";
         if (prefs.status() == RadioEngine.STATUS_AWAY) return "Away";
         if (hereCount() == 0) return "No one here yet";
@@ -1132,7 +1161,7 @@ public final class WalkieActivity extends Activity {
             barRed = tx;
             titleBar.setBackgroundColor(tx ? 0xffc62828 : BAR);
         }
-        statusLine.setTextColor(tx ? 0xffff8a80 : t.endsWith("is talking…") ? 0xffa5d6a7 : GREY_TEXT);
+        statusLine.setTextColor(tx ? 0xffff8a80 : t.endsWith("is talking…") ? 0xffa5d6a7 : t.endsWith("(tap to turn up)") ? 0xffffb74d : GREY_TEXT);
         for (Ptt p : new Ptt[]{ptt, miniPtt}) {
             if (p.tx != tx) {
                 p.tx = tx;

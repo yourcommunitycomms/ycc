@@ -266,9 +266,31 @@ public final class LanSync {
             i.setDataAndType(Uri.fromFile(f), "application/vnd.android.package-archive");
         }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return i;
+        return toSystemInstaller(c, i);
     }
 
+    /**
+     * Sends an install intent to Android's own package installer, not to whatever app claims APK files (some file
+     * managers / zip viewers do, and then the update only opens the APK's contents). Falls back to the plain intent.
+     */
+    public static Intent toSystemInstaller(Context c, Intent i) {
+        try {
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            String best = null;
+            for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                if (r.activityInfo == null || (r.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0) continue;
+                String p = r.activityInfo.packageName;
+                if (p.contains("packageinstaller")) {
+                    best = p;
+                    break;
+                }
+                if (best == null) best = p;
+            }
+            if (best != null) i.setPackage(best);
+        } catch (RuntimeException ignored) {
+        }
+        return i;
+    }
     static File updateDirFor(Context c) {
         return updateDir(c);
     }
