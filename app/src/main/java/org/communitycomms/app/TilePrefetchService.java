@@ -21,7 +21,7 @@ import org.communitycomms.app.geo.TilePrefetch;
  * progress with Pause / Resume and Stop, and tapping it opens the map.
  */
 public final class TilePrefetchService extends Service {
-    private static final String CHANNEL = "prefetch";
+    private static final String CHANNEL = "prefetch_status";
     private static final int NOTE = 7741;
     public static final String ACTION_PAUSE = "pause", ACTION_STOP = "stop";
     private static final String EXTRA_LAT = "lat", EXTRA_LON = "lon", EXTRA_KM = "km", EXTRA_SYNC = "sync", EXTRA_TYPES = "types", EXTRA_ZOOMS = "zooms", EXTRA_SLOW = "slow", EXTRA_ROUTE = "route";
@@ -149,8 +149,7 @@ public final class TilePrefetchService extends Service {
     private Notification note(String text, boolean finished) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "Map tile prefetch", NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
+            Notifs.ongoing(this, CHANNEL, "Map tile prefetch", "prefetch");
         }
         int fl = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent open = PendingIntent.getActivity(this, 9, new Intent(this, MainActivity.class), fl);

@@ -147,8 +147,7 @@ public final class CameraShareService extends Service implements Camera.PreviewC
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(new NotificationChannel("camera", "Camera sharing", NotificationManager.IMPORTANCE_LOW));
-            b = new Notification.Builder(this, "camera");
+            b = new Notification.Builder(this, Notifs.ongoing(this, "camera_status", "Camera sharing", "camera"));
         } else {
             b = new Notification.Builder(this);
         }

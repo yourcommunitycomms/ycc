@@ -75,10 +75,10 @@ public final class CaptureService extends Service {
     private void goForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(new NotificationChannel("meshcapture", "Sharing phone audio", NotificationManager.IMPORTANCE_LOW));
+            Notifs.ongoing(this, "meshcapture_status", "Sharing phone audio", "meshcapture");
         }
         PendingIntent open = PendingIntent.getActivity(this, 73, new Intent(this, MeshTestingActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        Notification n = new Notification.Builder(this, "meshcapture")
+        Notification n = new Notification.Builder(this, "meshcapture_status")
                 .setContentTitle("Sending this phone's audio to the channel")
                 .setContentText("Mesh testing: Play audio to channel. Tap to stop.")
                 .setSmallIcon(R.drawable.ic_stat_radio)

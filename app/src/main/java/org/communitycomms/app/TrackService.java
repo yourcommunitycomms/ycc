@@ -43,7 +43,7 @@ public final class TrackService extends Service {
     private static final String TAG = "TrackService";
     static final String ACTION_START = "start", ACTION_PAUSE = "pause", ACTION_RESUME = "resume", ACTION_STOP = "stop";
     private static final int NOTIF_ID = 4711;
-    private static final String CHANNEL = "track";
+    private static final String CHANNEL = "track_status";
 
     private static volatile TrackService instance;
     private static volatile Track current;
@@ -378,7 +378,7 @@ public final class TrackService extends Service {
     private Notification.Builder builder() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Path tracking", NotificationManager.IMPORTANCE_LOW));
+            Notifs.ongoing(this, CHANNEL, "Path tracking", "track");
             return new Notification.Builder(this, CHANNEL);
         }
         return new Notification.Builder(this);

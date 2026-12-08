@@ -1244,6 +1244,7 @@ public final class WalkieActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        RadioService.appSeen(this);
         if (!prefs.walkie()) { // switched to Simple or Advanced
             finish();
             return;

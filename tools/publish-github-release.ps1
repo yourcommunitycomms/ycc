@@ -11,7 +11,8 @@ param(
     [Parameter(Mandatory = $true)][string]$TokenFile,
     [string]$Apk = "D:\YCC\app\build\outputs\apk\debug\app-debug.apk",
     [string]$Aapt = "D:\YCCtools\sdk\build-tools\34.0.0\aapt.exe",
-    [string]$RelayDir = "D:\YCC\relay\server"
+    [string]$RelayDir = "D:\YCC\relay\server",
+    [string]$NotesFile = ""
 )
 # Also attached to every release, so a VPS can download them straight from GitHub:
 #   https://github.com/<owner>/<repo>/releases/latest/download/ycc-relay.jar   (and install-relay.sh,
@@ -31,7 +32,9 @@ $tag = "v$version"
 $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
 
 Write-Host "Creating release $tag on $Repo ..."
-$body = @{ tag_name = $tag; name = "Your Community Communications $version"; body = "App version $version (see UPDATES.md)."; make_latest = "true" } | ConvertTo-Json
+$notes = "App version $version (see UPDATES.md)."
+if ($NotesFile -and (Test-Path $NotesFile)) { $notes = [IO.File]::ReadAllText($NotesFile) }
+$body = @{ tag_name = $tag; name = "Your Community Communications $version"; body = $notes; make_latest = "true" } | ConvertTo-Json
 try {
     $rel = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Repo/releases" -Headers $headers -Body $body -ContentType "application/json"
 } catch {

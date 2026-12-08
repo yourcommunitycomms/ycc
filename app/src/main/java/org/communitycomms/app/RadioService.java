@@ -1259,7 +1259,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
             b.setFullScreenIntent(PendingIntent.getActivity(this, 9, callScreen(lastCallFrom, lastCallWhere),
                     piFlags | PendingIntent.FLAG_UPDATE_CURRENT), true);
         }
-        Notification n = b.setContentTitle(text)
+        Notification n = Notifs.grouped(b).setContentTitle(text)
                 .setContentText(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date()))
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(pi)
@@ -1547,8 +1547,8 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         int piFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent pi = PendingIntent.getActivity(this, 5, open, piFlags);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        Notification n = b.setContentTitle("Message from " + m.creator)
+                ? new Notification.Builder(this, Notifs.messages(this)) : new Notification.Builder(this);
+        Notification n = Notifs.grouped(b).setContentTitle("Message from " + m.creator)
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(pi)
@@ -1745,7 +1745,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         } else {
             b = new Notification.Builder(this);
         }
-        Notification n = b.setContentTitle("Geofence: " + text)
+        Notification n = Notifs.grouped(b).setContentTitle("Geofence: " + text)
                 .setContentText(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date()))
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(PendingIntent.getActivity(this, 12, open, piFlags))
@@ -1787,8 +1787,8 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         PendingIntent resend = PendingIntent.getService(this, 4,
                 new Intent(this, RadioService.class).setAction(ACTION_RESEND), piFlags);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        Notification n = b.setContentTitle(reminder ? "Resend your last message?" : "Transmission failed")
+                ? new Notification.Builder(this, Notifs.messages(this)) : new Notification.Builder(this);
+        Notification n = Notifs.grouped(b).setContentTitle(reminder ? "Resend your last message?" : "Transmission failed")
                 .setContentText("Nobody acknowledged it.")
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(pi)
@@ -1928,15 +1928,46 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         int piFlags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent pi = PendingIntent.getActivity(this, 1, open, piFlags);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, CHANNEL_ID) : new Notification.Builder(this);
-        Notification n = b.setContentTitle("File from " + in.from)
+                ? new Notification.Builder(this, Notifs.messages(this)) : new Notification.Builder(this);
+        Notification n = Notifs.grouped(b).setContentTitle("File from " + in.from)
                 .setContentText(in.result.getName())
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build();
         NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        nm.notify(1000 + (in.id & 0xffff), n);
+        int id = 1000 + (in.id & 0xffff);
+        synchronized (fileNotes) {
+            fileNotes.add(id);
+        }
+        nm.notify(id, n);
+    }
+
+    private static final java.util.Set<Integer> fileNotes = new java.util.HashSet<Integer>();
+
+    // ---- read: their notifications go, and with them the dot on the app icon ----
+
+    /** Chat was shown: the message notification goes. */
+    public static void chatSeen(Context c) {
+        Notifs.cancel(c, NOTIF_MESSAGE);
+    }
+
+    /** Files was shown: the "file from" notifications go. */
+    public static void filesSeen(Context c) {
+        synchronized (fileNotes) {
+            for (int id : fileNotes) Notifs.cancel(c, id);
+            fileNotes.clear();
+        }
+    }
+
+    /**
+     * The main screen was opened: alerts already shown there go (geofence, relay link). A call notification
+     * stays while a call rings or a missed call waits to be acknowledged (it is reminded until then).
+     */
+    public static void appSeen(Context c) {
+        Notifs.cancel(c, NOTIF_FENCE, NOTIF_LINK); // not 4711: the mission alert shares its id with path tracking's own notification
+        RadioService rs = instance();
+        if (PrivateCall.state != PrivateCall.RINGING && (rs == null || rs.unanswered == null)) Notifs.cancel(c, NOTIF_CALL);
     }
 
     @Override
@@ -2029,7 +2060,6 @@ public final class RadioService extends Service implements RadioEngine.Listener 
     }
 
     private static final String TAG = "RadioService";
-    private static final String CHANNEL_ID = "radio";
     private static final int NOTIF_ID = 1;
 
     public final class LocalBinder extends Binder {
@@ -3320,7 +3350,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         int fl = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent open = PendingIntent.getActivity(this, 17, new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), fl);
-        nm.notify(NOTIF_LINK, b.setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_stat_radio)
+        nm.notify(NOTIF_LINK, Notifs.grouped(b).setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(open).setAutoCancel(true).build());
     }
 
@@ -3760,7 +3790,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         int fl = Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0;
         android.app.PendingIntent open = android.app.PendingIntent.getActivity(this, 16, new Intent(this, MainActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), fl);
-        nm.notify(4711, b.setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_stat_radio)
+        nm.notify(4711, Notifs.grouped(b).setContentTitle(title).setContentText(text).setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(open).setAutoCancel(true).build());
     }
 
@@ -4700,10 +4730,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         PendingIntent pi = PendingIntent.getActivity(this, 0, open, piFlags);
         Notification.Builder b;
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Radio", NotificationManager.IMPORTANCE_LOW);
-            nm.createNotificationChannel(ch);
-            b = new Notification.Builder(this, CHANNEL_ID);
+            b = new Notification.Builder(this, Notifs.status(this)); // no dot on the app icon for "on air"
         } else {
             b = new Notification.Builder(this);
         }

@@ -177,6 +177,7 @@ public final class ChatActivity extends Activity {
         super.onResume();
         MessageLog.ui = refresh;
         RadioService.chatVisible = true;
+        RadioService.chatSeen(this); // read: its notification (and the app icon's dot) goes
         MessageLog.unread = 0;
         render();
     }

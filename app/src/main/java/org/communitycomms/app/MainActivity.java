@@ -550,6 +550,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
     protected void onResume() {
         super.onResume();
         BrowserScreen.sync(this); // a setup QR code may have ticked the Browser screen
+        RadioService.appSeen(this);
         meshBannerUi.removeCallbacks(meshBannerTick);
         meshBannerUi.post(meshBannerTick);
         handler.removeCallbacks(confTick);

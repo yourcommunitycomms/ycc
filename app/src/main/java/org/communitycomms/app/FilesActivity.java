@@ -214,6 +214,7 @@ public final class FilesActivity extends Activity {
     protected void onResume() {
         super.onResume();
         RadioService.filesUi = refresh;
+        RadioService.filesSeen(this);
         handler.post(tick);
     }
 

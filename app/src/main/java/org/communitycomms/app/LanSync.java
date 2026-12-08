@@ -243,8 +243,8 @@ public final class LanSync {
         if (i == null) return;
         int flags = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
         PendingIntent pi = PendingIntent.getActivity(c, 7, i, flags);
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, "radio") : new Notification.Builder(c);
-        Notification n = b.setContentTitle("App update ready")
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, Notifs.messages(c)) : new Notification.Builder(c);
+        Notification n = Notifs.grouped(b).setContentTitle("App update ready")
                 .setContentText("Version " + code + " from the LAN storage: tap to install")
                 .setSmallIcon(R.drawable.ic_stat_radio)
                 .setContentIntent(pi)

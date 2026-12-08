@@ -387,9 +387,10 @@ button.d{background:transparent;color:var(--danger);border-color:var(--danger)}b
 .open summary::-webkit-details-marker{display:none}
 .open div{background:#8b1a1a;color:#fff;padding:12px 14px;border-radius:8px;margin-top:6px;max-width:320px;text-align:left}
 .open form{margin-top:8px}
-.getapp{margin-left:auto;white-space:nowrap}details.getapp{position:relative}
+.subrow{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding-right:44px}
+.getapp{white-space:nowrap}details.getapp{position:relative}
 details.getapp summary{cursor:pointer;list-style:none;color:var(--accent)}details.getapp summary::-webkit-details-marker{display:none}
-details.getapp div{margin-top:8px;background:var(--card);border:1px solid var(--line);padding:10px;border-radius:8px;white-space:normal;text-align:center}details.getapp[open]{flex-basis:100%;text-align:right}
+details.getapp div{margin-top:8px;background:var(--card);border:1px solid var(--line);padding:10px;border-radius:8px;white-space:normal;text-align:center}details.getapp[open]{flex-basis:100%}
 form.b .row{margin:8px 0}form.b .row label.sel{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
 .warn{border-left:4px solid var(--danger);padding:8px 12px;margin:8px 0}
 .muted{color:var(--muted)}a{color:var(--accent)}code{font:13px ui-monospace,monospace}p{margin:6px 0 10px}li{margin:3px 0}
@@ -416,12 +417,12 @@ def page(query="", message="", host=""):
     out = ["<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
            "<title>YCC Web Admin</title><style>", CSS, "</style></head><body><main>",
            "<h1>Your Community Comms: file store</h1>",
-           "<p class=sub>%s Disk: %s free of %s. Server %s.</p>"
+           "<div class='sub subrow'><span>%s Disk: %s free of %s. Server %s.</span>%s</div>"
            % ("No login needed (login is off)." if portal_open() else
               "Signed in as %s (<a href='/webadmin/logout'>Log out</a>)." % _e(current_user()),
-              _size(du.free), _size(du.total), VERSION)]
+              _size(du.free), _size(du.total), VERSION, _get_app(q["_host"]))]
     _open_banner(out)
-    cache_admin.status_bar(out, _e, _hidden, _confirm, extra=_get_app(q["_host"]))
+    cache_admin.status_bar(out, _e, _hidden, _confirm)
     out.append("<nav>")
     for key, label in TABS:
         out.append("<a href='/webadmin?tab=%s'%s>%s</a>" % (key, " class=on" if key == tab else "", label))
