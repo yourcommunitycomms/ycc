@@ -213,15 +213,22 @@ def _embed(st, who):
 
 def _site_stamp(d, base_url):
     s = d.get("site", {})
-    return _embed({"v": 1, "kind": "site", "server": base_url, "site": s.get("name") or "this site",
-                   "setup": base_url + "/Updates/YCC-site.setup", "update": base_url + "/Updates/YCC-site.apk"}, s)
+    st = _embed({"v": 1, "kind": "site", "server": base_url, "site": s.get("name") or "this site",
+                 "setup": base_url + "/Updates/YCC-site.setup"}, s)
+    up = update_for(s, base_url + "/Updates/YCC-site.apk")
+    if up:
+        st["update"] = up
+    return st
 
 
 def _person_stamp(token, p, base_url):
-    return _embed({"v": 1, "kind": "personal", "server": base_url, "site": p.get("site") or "this site",
-                   "token": token, "call": p.get("call", ""), "nameLock": bool(p.get("nameLock")),
-                   "setup": base_url + "/Personal/%s.setup" % token,
-                   "update": base_url + "/Personal/ycc-%s.apk" % token}, p)
+    st = _embed({"v": 1, "kind": "personal", "server": base_url, "site": p.get("site") or "this site",
+                 "token": token, "call": p.get("call", ""), "nameLock": bool(p.get("nameLock")),
+                 "setup": base_url + "/Personal/%s.setup" % token}, p)
+    up = update_for(p, base_url + "/Personal/ycc-%s.apk" % token)
+    if up:
+        st["update"] = up
+    return st
 
 
 def build_all(d=None):
@@ -287,8 +294,27 @@ FEATURES = (("array", "Channel array"), ("report", "Report to leaders"), ("tasks
             ("trex", "T.REX Arms Topo Map"), ("vicemergency", "VicEmergency alerts"), ("trains", "Melbourne trains preset"),
             ("stopnames", "Load station names"), ("artc", "ARTC rail network"), ("nomad", "Project NOMAD"), ("atak", "ATAK map items"),
             ("openmanet", "OpenMANET"), ("streams", "Internet audio"))
+GITHUB_APK = "https://github.com/yourcommunitycomms/ycc/releases/latest/download/YCC.apk"  # the app's own default
+UPDATES = (("", "This server: the APK's own address (default; a site or personal APK keeps getting its own copy)"),
+           ("plain", "This server: the plain YCC.apk (Updates tab)"), ("github", "GitHub: the project's newest release"),
+           ("custom", "Another address (below)"), ("keep", "Leave each phone's own update address"))
+DAYS = (("", "(the phone chooses: 7 days)"),) + tuple((str(n), "1 day" if n == 1 else "%d days" % n) for n in (1, 2, 3, 7, 14, 30))
 # key, label, options (None = text), help
 SETTINGS = (
+    ("upd", "Update address", UPDATES, "Where the phones look for a newer app (Settings > Update from URL)."),
+    ("updUrl", "Other update address", None, "Only with \"Another address\": the full address of the APK, http(s)://..."),
+    ("lan", "LAN storage / team cache server", None, "Empty: this server (the storage address in the phone setup above). "
+     "Or another YCC server, as http://address:port/YCC. Its login is not sent (the phone asks for it, unless that server "
+     "needs none)."),
+    ("tc", "Team cache", (("", "(the phone chooses: on)"), ("1", "On"), ("0", "Off")),
+     "Phones keep an encrypted copy of private-channel messages on the LAN storage, so one that was away gets what it missed."),
+    ("tcDays", "Team cache: keep for", DAYS, ""),
+    ("tcMsgs", "Cache messages (reports, map points)", YESNO, ""),
+    ("tcLocs", "Cache locations (24 h at most)", YESNO, ""),
+    ("tcCot", "Cache CoT (TAK markers, TAK positions)", YESNO, ""),
+    ("tcVoice", "Cache voice recordings", YESNO, "Larger: up to 1 MB a clip. The phone's own default is off."),
+    ("tcOthers", "Upload for phones without the team cache", YESNO, "Team phones also upload messages from phones that can't reach the server."),
+    ("tcAsk", "Ask team phones to upload my messages", YESNO, "Yes: these phones never upload their own; team phones do it for them."),
     ("role", "Device role", ROLES, ""),
     ("lead", "Leads a team", YESNO, "Turns on Channel array, Report to leaders, Tasks and notes, Calendar and notes."),
     ("group", "Group type", GROUPS, "Walkie (one page, one channel), Simple with its group type, or Advanced."),
@@ -324,7 +350,7 @@ SETTINGS = (
      "It can only READ radio data (neighbours, signal, layout), so it goes in the APK itself (stage 1) and the setup code."),
     ("roUse", "Phones use the read-only login", (("", "Yes (default)"), ("0", "No: keep it but don't use it")), ""),
 )
-NUMERIC = ("lead", "wtak", "conf", "burst", "anchored", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "dataLock", "roUse")
+NUMERIC = ("tc", "tcDays", "tcMsgs", "tcLocs", "tcCot", "tcVoice", "tcOthers", "tcAsk", "lead", "wtak", "conf", "burst", "anchored", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "dataLock", "roUse")
 
 
 def _ro(who):
@@ -374,8 +400,15 @@ def _settings_to(o, who):
         if v:
             o[k] = int(v) if k in NUMERIC and v.lstrip("-").isdigit() else v
     o.pop("dataLock", None)
-    for k in ("roUser", "roPass", "roUse"):
+    for k in ("roUser", "roPass", "roUse", "upd", "updUrl", "lan"):
         o.pop(k, None)
+    lan = lan_for(who)
+    if lan:  # another YCC server for the LAN storage / team cache: its login is not this server's
+        o["url"] = lan
+        o.pop("user", None)
+        o.pop("pass", None)
+    if phones_open() and not lan:
+        o["open"] = 1  # this server's store needs no login: the phone does not ask for a password
     o.update(_ro(who))
     o.update(_data(who))  # Data control: the lock defaults to on when a preset is chosen
     if who.get("features"):
@@ -383,6 +416,108 @@ def _settings_to(o, who):
         o["menus"] = who["features"]
     if who.get("cloud"):
         o["cloud"] = who["cloud"]
+
+
+def update_for(who, own):
+    """The update address the phones get: own (the APK's own file) by default, None to leave each phone's."""
+    u = who.get("upd", "")
+    if u == "keep":
+        return None
+    if u == "plain":
+        return (load().get("url", "") or "") + "/Updates/YCC.apk"
+    if u == "github":
+        return GITHUB_APK
+    if u == "custom":
+        c = str(who.get("updUrl", "") or "").strip()
+        return c if c.startswith(("http://", "https://")) else own
+    return own
+
+
+def lan_for(who):
+    """Another server's storage address for the LAN storage / team cache, or "" for this one."""
+    v = str(who.get("lan", "") or "").strip().rstrip("/")
+    return v if v.startswith(("http://", "https://")) and v != (load().get("url", "") or "").rstrip("/") else ""
+
+
+def phones_open():
+    """True when this server's store needs no login from phones (Login tab)."""
+    try:
+        import admin
+        return bool(admin.open_state().get("phones"))
+    except Exception:
+        try:
+            with open(os.path.join(_root, ".ycc_open.json")) as f:
+                return bool(json.load(f).get("phones"))
+        except (OSError, ValueError, TypeError):
+            return False
+
+
+SECTIONS = (  # title, keys (the key ticks and the login go in by name)
+    ("Servers: updates, LAN storage and team cache", ("upd", "updUrl", "lan", "vps", "vkey", "@login")),
+    ("Team cache options", ("tc", "tcDays", "tcMsgs", "tcLocs", "tcCot", "tcVoice", "tcOthers", "tcAsk")),
+    ("Role, group and features", ("role", "lead", "group", "wtak", "conf", "walkiePin", "prof", "burst", "anchored", "@features")),
+    ("Channels and keys", ("chA", "@keys")),
+    ("Location and maps", ("autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "fakeCentre")),
+    ("Data control and locks", ("data", "dataLock")),
+    ("Mesh nodes (read-only login)", ("roUser", "roPass", "roUse")),
+)
+SECRET = ("vkey", "walkiePin", "roPass")
+
+
+def _summary(who, keys, url, login):
+    by = dict((k, (label, opts)) for k, label, opts, _ in SETTINGS)
+    bits = []
+    if "upd" in keys:
+        up = update_for(who, "the APK's own address")
+        bits.append("updates: " + ("each phone's own" if up is None else "GitHub" if up == GITHUB_APK else up))
+        bits.append("storage / cache: " + (lan_for(who) or url or "this server"))
+        bits.append("phones need the login: " + ("no" if phones_open() else "yes, " + ("included" if login else "they ask")))
+    for k in keys:
+        if k.startswith("@") or k in ("upd", "updUrl", "lan"):
+            continue
+        v = str(who.get(k, "") or "")
+        if not v:
+            continue
+        label, opts = by[k]
+        shown = "set" if k in SECRET else (dict(opts).get(v, v) if opts else v)
+        bits.append("%s: %s" % (label.split(":")[-1].strip().lower() if ":" in label else label.lower(), shown.split(" (")[0]))
+    if "@features" in keys and who.get("features"):
+        bits.append("features: " + who["features"].replace(",", ", "))
+    if "@keys" in keys:
+        if who.get("cloud"):
+            bits.append("cloud group " + str((who.get("cloud") or {}).get("n", "")))
+        bits.append("Public key in the APK" if who.get("embedPub", True) else "no keys in the APK")
+    s = "; ".join(bits) or "nothing set (each phone chooses)"
+    return s if len(s) <= 160 else s[:157] + "..."
+
+
+def _sections(e, who, url, login_row="", login=False):
+    """The settings in collapsible groups (plain <details>, fine on old and TV browsers): the first one open."""
+    by = dict((k, (label, opts, help_)) for k, label, opts, help_ in SETTINGS)
+    on = set((who.get("features") or "").split(","))
+    out = []
+    for i, (title, keys) in enumerate(SECTIONS):
+        rows = []
+        for k in keys:
+            if k == "@login":
+                rows.append(login_row)
+            elif k == "@keys":
+                rows.append(_key_rows(e, who))
+            elif k == "@features":
+                rows.append("<tr><td>Advanced and Region features</td><td style='white-space:normal'>%s</td></tr>" % " ".join(
+                    "<label style='display:inline-block;min-width:200px'><input type=checkbox name=f_%s%s> %s</label>"
+                    % (f, " checked" if f in on else "", e(lab)) for f, lab in FEATURES))
+            else:
+                label, opts, help_ = by[k]
+                v = str(who.get(k, "") or "")
+                field = _select(k, opts, v) if opts else "<input name=%s value='%s' size=30 autocomplete=off>" % (k, e(v))
+                if k == "lan":
+                    help_ = help_.replace("the storage address in the phone setup above", e(url) if url else "the phone setup above")
+                rows.append("<tr><td>%s</td><td style='white-space:normal'>%s%s</td></tr>"
+                            % (e(label), field, ("<br><span class=muted>%s</span>" % help_) if help_ else ""))
+        out.append("<details%s style='margin:6px 0'><summary><b>%s</b> <span class=muted>&mdash; %s</span></summary>"
+                   "<table>%s</table></details>" % (" open" if i == 0 else "", e(title), e(_summary(who, keys, url, login)), "".join(rows)))
+    return "".join(out)
 
 
 def _settings_rows(e, who):
@@ -407,10 +542,15 @@ def site_setup(setup_mod, user, password):
         return None
     code = setup_mod.payload(setup_mod.load(), user, password)
     o = json.loads(code[len(setup_mod.PREFIX):])
-    _settings_to(o, s)
     if not s.get("login"):
-        for k in ("pass", "chA", "defaults"):  # the defaults need the login
+        for k in ("pass", "chA"):
             o.pop(k, None)
+        if not phones_open():
+            o.pop("defaults", None)  # the defaults need the login
+    _settings_to(o, s)
+    up = update_for(s, (load().get("url", "") or "") + "/Updates/YCC-site.apk")
+    if up:
+        o["update"] = up
     return setup_mod.PREFIX + json.dumps(o, separators=(",", ":"))
 
 
@@ -432,7 +572,9 @@ def person_setup(token, setup_mod, user, password):
         if p.get("call"):
             o["call"] = p["call"]
             o["nameLock"] = bool(p.get("nameLock"))
-        o["update"] = d.get("url", "") + "/Personal/ycc-%s.apk" % token
+        up = update_for(p, d.get("url", "") + "/Personal/ycc-%s.apk" % token)
+        if up:
+            o["update"] = up
         p["fetched"] = int(time.time())
         p["fetches"] = int(p.get("fetches", 0)) + 1
         save(d)
@@ -475,14 +617,17 @@ def tab(out, e, hidden, confirm, when, host, setup_url, qr, q=None):
     if s.get("on"):
         out.append("<p style='background:#fff;display:inline-block;padding:6px;border-radius:6px'>%s</p>"
                    "<p class=muted>Phones can scan this with their camera to download it.</p>" % _qr(qr, url + "/Updates/YCC-site.apk", 4))
+    login_row = ("<tr><td>Login</td><td style='white-space:normal'><label><input type=checkbox name=login%s> Include the store "
+                 "login and channel A in its setup</label><br><span class=warn>Anyone on this network can download the site APK, "
+                 "so this gives them the store password and channel A. Off: phones get the address and ask for the password. "
+                 "The login never goes in the APK itself.</span><br><span class=muted>This server's store %s (Login tab).</span></td></tr>"
+                 % (" checked" if s.get("login") else "",
+                    "needs no login from phones now, so they are told not to ask" if phones_open() else "needs the login from phones"))
     out.append("<form method=post%s>%s<table><tr><td>Offer it</td><td style='white-space:normal'><label><input type=checkbox name=on%s> Make the "
-               "site APK (named after the Network name above)</label></td></tr>%s%s"
-               "<tr><td>Login</td><td style='white-space:normal'><label><input type=checkbox name=login%s> Include the store login and channel A in "
-               "its setup</label><br><span class=warn>Anyone on this network can download the site APK, so this gives "
-               "them the store password and channel A. Off: phones get the address and ask for the password.</span></td></tr>"
-               "</table><p><button>Save site APK</button></p></form></div>"
+               "site APK (named after the Network name above)</label></td></tr></table>%s"
+               "<p><button>Save site APK</button></p></form></div>"
                % (confirm("Save the site APK settings?"), hidden(a="prov_site", tab="setup"), " checked" if s.get("on") else "",
-                  _settings_rows(e, s), _key_rows(e, s), " checked" if s.get("login") else ""))
+                  _sections(e, s, url, login_row, s.get("login"))))
     # Personal APKs: a new one, or one being edited or copied (?edit=<token> / ?copy=<token>)
     edit, copy = q.get("edit", ""), q.get("copy", "")
     base = d["people"].get(edit) or d["people"].get(copy) or {"role": "phone", "nameLock": True, "resetup": True}
@@ -493,13 +638,13 @@ def tab(out, e, hidden, confirm, when, host, setup_url, qr, q=None):
                "that person's setup from here and asks \"Set up as CALLSIGN?\". Revoke a person to stop their code working "
                "(their APK is deleted).</p><h3 id=person>%s</h3><form method=post%s>%s<table>"
                "<tr><td>Callsign</td><td style='white-space:normal'><input name=call required size=16 value='%s'> <label><input type=checkbox "
-               "name=nameLock%s> Lock it</label></td></tr>%s%s<tr><td>Re-setup</td><td style='white-space:normal'><label><input type=checkbox "
+               "name=nameLock%s> Lock it</label></td></tr></table>%s<table><tr><td>Re-setup</td><td style='white-space:normal'><label><input type=checkbox "
                "name=resetup%s> Allow setting up again (after a wipe or a new phone)</label></td></tr></table>"
                "<p><button class=big>%s</button>%s</p></form>"
                % (e(title), confirm("Save this personal APK?"),
                   hidden(a="prov_save", tab="setup", token=edit) if editing else hidden(a="prov_add", tab="setup"),
                   e(base.get("call", "")) if editing else "", " checked" if base.get("nameLock", True) else "",
-                  _settings_rows(e, base), _key_rows(e, base), " checked" if base.get("resetup", True) else "",
+                  _sections(e, base, url), " checked" if base.get("resetup", True) else "",
                   "Save and stamp again" if editing else "Make personal APK",
                   " <a href='/webadmin?tab=setup#person'>cancel</a>" if (editing or copy) else ""))
     people = sorted(d["people"].items(), key=lambda kv: kv[1].get("call", ""))
@@ -564,12 +709,20 @@ def _keys_from(form, who):
     return None
 
 
+def _server_check(who):
+    if who.get("upd") == "custom" and not str(who.get("updUrl", "")).startswith(("http://", "https://")):
+        return "Not saved: the other update address must start with http:// or https://."
+    if who.get("lan") and not str(who["lan"]).startswith(("http://", "https://")):
+        return "Not saved: the LAN storage / team cache server must start with http:// or https:// (and end in /YCC)."
+    return None
+
+
 def _person_from(form, p):
     p["call"] = form.get("call", "").strip().upper()
     p["nameLock"] = "nameLock" in form
     p["resetup"] = "resetup" in form
     _settings_from(form, p)
-    return _fake_check(p) or _keys_from(form, p)
+    return _fake_check(p) or _server_check(p) or _keys_from(form, p)
 
 
 def act(form, setup_url):
@@ -581,7 +734,7 @@ def act(form, setup_url):
     if a == "prov_site":
         s = {"on": "on" in form, "name": _site_name(), "login": "login" in form}
         _settings_from(form, s)
-        bad = _fake_check(s) or _keys_from(form, s)
+        bad = _fake_check(s) or _server_check(s) or _keys_from(form, s)
         if bad:
             return bad
         d["site"] = s

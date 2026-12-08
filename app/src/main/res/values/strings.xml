@@ -88,6 +88,8 @@
     <string name="catch_up_on">Swap "who sent what, when" with the channel, so a phone that was briefly off air catches up</string>
     <string name="catch_up_every">Every (minutes)</string>
     <string name="catch_up_window">Covering the last (minutes)</string>
+    <string name="team_cache_file">Get missed messages from team cache</string>
+    <string name="team_cache_file_note">On a private channel, with a LAN storage location set: messages, reports, map points and last positions are also kept, encrypted with the channel name, in a file on the LAN storage (TeamCache folder). This phone adds to it and reads what others left while it was away. The server cannot read it. Cache time and what goes in it (messages, locations, CoT, voice recordings): Settings &gt; LAN storage location.</string>
     <string name="catch_up_note">Only a short list goes out (sender, type, time), never pictures. Missed messages, reports and map points are then fetched; missed pictures and files show in Chat so you can ask for them again.</string>
     <string name="security">Security</string>
     <string name="pin_manage">Set / change PIN…</string>

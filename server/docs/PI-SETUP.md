@@ -51,6 +51,9 @@ YCC_PORT=8647
 YCC_USER=ycc
 YCC_PASSWORD=choose-a-strong-password
 TZ=Australia/Melbourne
+# Optional: start with no login for the admin page and/or the phones' storage (change it later on the Login tab):
+# YCC_PORTAL_LOGIN=off
+# YCC_PHONE_LOGIN=off
 EOF
 sudo chmod 600 /etc/ycc-files.env
 
@@ -86,6 +89,14 @@ sudo sh bridge/install-bridge.sh /srv/ycc-files
 journalctl -u ycc-bridge -n 20 --no-pager
 ```
 The log shows `YCC bridge 2.1` and `relay mode direct`. Everything else is on the Bridge tab.
+
+## 4b. Team message cache (optional)
+```
+cd /opt/ycc-files
+sudo sh cache/install-ycc-cache.sh /srv/ycc-files
+journalctl -u ycc-cache -n 20 --no-pager
+```
+Then add the team's channels on the admin page's **Team cache** tab. Phones keep their own encrypted cache files in the store even without it. See TEAM-CACHE.md.
 
 ## 5. First login and phones
 Open `http://ycc-pi.local:8647/webadmin`, log in as `ycc`. **Login**: change the password if needed.

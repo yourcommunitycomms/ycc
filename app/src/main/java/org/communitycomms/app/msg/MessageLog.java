@@ -53,12 +53,18 @@ public final class MessageLog {
         public String privateTo = "";
         /** Kept on this phone only (e.g. a dual-watch voice recording): never advertised in catch-up. */
         public boolean local;
+        /** Private message or voice message sent from here: the recipient's receipt came back. */
+        public boolean delivered;
+        /** Private message or voice message: the receipt proof (PrivateKeys.proof), 0 = none. */
+        public long proof;
 
         JSONObject toJson() throws JSONException {
             JSONObject o = new JSONObject();
             o.put("id", Long.toHexString(id)).put("t", type).put("v", version).put("time", time)
                     .put("by", creator).put("ch", channelTag).put("body", body).put("path", path)
                     .put("mime", mime).put("mine", mine).put("st", state).put("rm", removed).put("ack", ack).put("pm", privateTo).put("loc", local);
+            if (delivered) o.put("dl", true);
+            if (proof != 0) o.put("rp", Long.toHexString(proof));
             return o;
         }
 
@@ -79,6 +85,8 @@ public final class MessageLog {
             e.ack = o.optBoolean("ack");
             e.privateTo = o.optString("pm");
             e.local = o.optBoolean("loc");
+            e.delivered = o.optBoolean("dl");
+            e.proof = new java.math.BigInteger(o.optString("rp", "0"), 16).longValue();
             return e;
         }
 
@@ -176,6 +184,15 @@ public final class MessageLog {
             if (e.state == STATE_DONE && !e.mine && !e.ack && e.channelTag == channelTag && e.time > t) t = e.time;
         }
         return t;
+    }
+
+    /** Private messages and voice messages sent from here since a time, not yet delivered. */
+    public synchronized List<Entry> undelivered(long since) {
+        List<Entry> out = new ArrayList<Entry>();
+        for (Entry e : entries.values()) {
+            if (e.mine && e.privateTo.length() > 0 && !e.delivered && e.time >= since && e.state == STATE_DONE) out.add(e);
+        }
+        return out;
     }
 
     public synchronized List<Entry> scheduled() {

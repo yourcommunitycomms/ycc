@@ -67,6 +67,69 @@ public final class PrivateKeys {
     /** Forget the in-memory pair (after the app-data wipe). */
     public static synchronized void forget() {
         pair = null;
+        myFp = 0;
+    }
+
+    private static volatile long myFp;
+
+    /** This phone's key fingerprint (0 until the key pair has been made or loaded). */
+    public static long myFingerprint(Context c) {
+        long f = myFp;
+        if (f != 0) return f;
+        KeyPair kp = get(c);
+        if (kp == null) return 0;
+        myFp = fingerprint(kp.getPublic().getEncoded());
+        return myFp;
+    }
+
+    // ---- others' keys, kept between runs (trusted on first sight, replaced when a callsign announces a new one) ----
+
+    private static SharedPreferences known(Context c) {
+        return c.getSharedPreferences("pmkeys", Context.MODE_PRIVATE);
+    }
+
+    /** Keeps a callsign's announced key, so private messages can be sealed for it while it is away. */
+    public static void remember(Context c, String name, byte[] der) {
+        if (name == null || name.trim().length() == 0 || der == null) return;
+        String k = name.trim().toLowerCase(java.util.Locale.US), v = Base64.encodeToString(der, Base64.NO_WRAP);
+        SharedPreferences sp = known(c);
+        if (v.equals(sp.getString("k_" + k, ""))) return;
+        sp.edit().putString("k_" + k, v).putString("n_" + k, name.trim()).commit();
+    }
+
+    /** The key kept for a callsign (any case), or null. */
+    public static byte[] keyFor(Context c, String name) {
+        if (name == null) return null;
+        String v = known(c).getString("k_" + name.trim().toLowerCase(java.util.Locale.US), "");
+        return v.length() == 0 ? null : Base64.decode(v, Base64.NO_WRAP);
+    }
+
+    /** Callsigns (as last announced) whose keys are kept. */
+    public static java.util.List<String> knownNames(Context c) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        for (java.util.Map.Entry<String, ?> e : known(c).getAll().entrySet()) {
+            if (e.getKey().startsWith("n_") && e.getValue() instanceof String) out.add((String) e.getValue());
+        }
+        return out;
+    }
+
+    /**
+     * Delivery receipt proof: the first 8 bytes of SHA-256("YCCR1" || id || secret). Only the recipient (who opened the
+     * message) and the sender can make it, so a receipt cannot be faked by others on the channel.
+     */
+    public static long proof(long id, byte[] secret) {
+        try {
+            MessageDigest d = MessageDigest.getInstance("SHA-256");
+            d.update("YCCR1".getBytes("UTF-8"));
+            d.update(java.nio.ByteBuffer.allocate(8).putLong(id).array());
+            d.update(secret);
+            byte[] h = d.digest();
+            long f = 0;
+            for (int i = 0; i < 8; i++) f = (f << 8) | (h[i] & 0xff);
+            return f == 0 ? 1 : f;
+        } catch (Exception e) {
+            return 1;
+        }
     }
 
     public static long fingerprint(byte[] publicDer) {

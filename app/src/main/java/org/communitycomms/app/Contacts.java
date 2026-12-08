@@ -40,6 +40,11 @@ public final class Contacts {
         public int voiceMode = -1;
         /** On mains power, holding what sleepers miss (not saved). */
         public boolean anchor;
+        /** A team cache server (the YCC server's cache service), not a person: its LAN storage address ("" if none
+         *  given) and whether that server wants the phones' login. Saved. */
+        public boolean teamCache;
+        public String cacheUrl = "";
+        public boolean cacheLogin;
 
         /** "Away, auto check-in in about 6 min": the phone checks in by itself, which is not the person coming back. */
         public String statusWords(long now) {
@@ -67,6 +72,7 @@ public final class Contacts {
             o.put("n", name).put("seen", lastSeenMs).put("st", status).put("bat", battery).put("on", heardOn)
                     .put("ip", address).put("fix", fixTimeMs).put("acc", (double) accuracy).put("fake", fake);
             if (hasFix()) o.put("lat", lat).put("lon", lon);
+            if (teamCache) o.put("tc", true).put("tcUrl", cacheUrl).put("tcLogin", cacheLogin);
             return o;
         }
 
@@ -81,6 +87,9 @@ public final class Contacts {
             c.fixTimeMs = o.optLong("fix");
             c.accuracy = (float) o.optDouble("acc", 0);
             c.fake = o.optBoolean("fake");
+            c.teamCache = o.optBoolean("tc");
+            c.cacheUrl = o.optString("tcUrl", "");
+            c.cacheLogin = o.optBoolean("tcLogin");
             if (o.has("lat")) {
                 c.lat = o.optDouble("lat");
                 c.lon = o.optDouble("lon");
@@ -170,6 +179,12 @@ public final class Contacts {
             }
             if (s.voiceMode >= 0) c.voiceMode = s.voiceMode;
             if (s.lastSeenMs >= c.lastSeenMs) c.anchor = s.anchor;
+            if (s.teamCacheStation && (!c.teamCache || !s.cacheUrl.equals(c.cacheUrl) || s.cacheLogin != c.cacheLogin)) {
+                c.teamCache = true;
+                c.cacheUrl = s.cacheUrl;
+                c.cacheLogin = s.cacheLogin;
+                dirty = true;
+            }
             if (!Double.isNaN(s.lat) && s.fixTimeMs > c.fixTimeMs) {
                 c.lat = s.lat;
                 c.lon = s.lon;
@@ -217,6 +232,7 @@ public final class Contacts {
         Collections.sort(out, new Comparator<Contact>() {
             @Override
             public int compare(Contact a, Contact b) {
+                if (a.teamCache != b.teamCache) return a.teamCache ? 1 : -1; // team cache servers at the bottom
                 boolean ao = a.online(now), bo = b.online(now);
                 if (ao != bo) return ao ? -1 : 1;
                 if (ao) return a.name.compareToIgnoreCase(b.name);
@@ -239,7 +255,7 @@ public final class Contacts {
     public synchronized int onlineCount() {
         long now = System.currentTimeMillis();
         int n = 0;
-        for (Contact c : byName.values()) if (c.online(now)) n++;
+        for (Contact c : byName.values()) if (c.online(now) && !c.teamCache) n++; // people, not team cache servers
         return n;
     }
 

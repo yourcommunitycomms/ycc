@@ -18,6 +18,16 @@ public final class AudioLevels {
     public static volatile int voiceStream = android.media.AudioManager.STREAM_VOICE_CALL;
     /** A TV: no in-call audio mode either. */
     public static volatile boolean tv;
+    /**
+     * Bluetooth headphones with only music audio (A2DP, no call link) are the output: voice plays on the
+     * media stream in normal audio mode so it reaches them (the phone's microphone is still used).
+     */
+    public static volatile boolean mediaRoute;
+
+    /** The stream received voice plays on now. */
+    public static int playStream(boolean stereo) {
+        return stereo || mediaRoute ? android.media.AudioManager.STREAM_MUSIC : voiceStream;
+    }
 
     private AudioLevels() {
     }

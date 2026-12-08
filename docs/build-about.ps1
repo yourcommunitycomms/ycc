@@ -10,7 +10,7 @@ $prompt = $head + ($proto -replace '(?m)^## ', '### ') + "`n" + $issues
 $serverDocs = Join-Path (Split-Path $docs) 'server\docs'  # the file store's Docs tab serves this copy
 New-Item -ItemType Directory -Force $serverDocs | Out-Null
 [IO.File]::WriteAllText("$serverDocs\RECREATE-PROMPT.md", $prompt, $enc)
-foreach ($f in 'NOMAD-SETUP.md', 'ALL-FEATURES.txt') { Copy-Item "$docs\$f" "$serverDocs\$f" -Force }
+foreach ($f in 'NOMAD-SETUP.md', 'ALL-FEATURES.txt', 'TEAM-CACHE.md', 'PI-SETUP.md') { Copy-Item "$docs\$f" "$serverDocs\$f" -Force }
 $updates = [IO.File]::ReadAllText("$docs\UPDATES.md")
 $about = 'This app was created by Claude Code (Anthropic) with the following prompt and updates, based initially off the "Your Community Communications" project.' +
         "`n`n==== PROMPT ====`n`n" + $prompt + "`n`n==== UPDATES SINCE ====`n`n" + $updates

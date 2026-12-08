@@ -88,6 +88,8 @@
                 <EditText android:id="@+id/catch_up_window" android:layout_width="80dp" android:layout_height="wrap_content" android:inputType="number" android:maxLength="5" android:singleLine="true" />
             </LinearLayout>
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/catch_up_note" android:textSize="12sp" />
+            <CheckBox android:id="@+id/team_cache_file" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/team_cache_file" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/team_cache_file_note" android:textSize="12sp" />
             <Button android:id="@+id/share_config" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/share_config" />
         
             <CheckBox android:id="@+id/offer_missed" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/offer_missed" />

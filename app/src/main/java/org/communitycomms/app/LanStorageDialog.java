@@ -58,6 +58,7 @@ public final class LanStorageDialog {
             });
             box.addView(again);
         }
+        addTeamCache(a, box, d);
         android.widget.ScrollView sv = new android.widget.ScrollView(a);
         sv.addView(box);
         final AlertDialog dlg = new AlertDialog.Builder(a)
@@ -270,6 +271,139 @@ public final class LanStorageDialog {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    /**
+     * Team cache options (msg/FileCache): on/off, how long it keeps things, and what goes in it. Saved as they are
+     * changed, on their own (they need no Save).
+     */
+    private static void addTeamCache(final Activity a, LinearLayout box, float d) {
+        final Prefs prefs = new Prefs(a);
+        TextView head = new TextView(a);
+        head.setText("Team cache");
+        head.setTextSize(16);
+        head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        head.setPadding(0, (int) (12 * d), 0, 0);
+        box.addView(head);
+        TextView note = new TextView(a);
+        note.setTextSize(12);
+        note.setText("The YCC server here keeps an encrypted copy of what is sent on private channels, so a phone that was "
+                + "away gets what it missed. Each phone uploads its own messages once and, when it comes back, fetches only "
+                + "what it lacks (no regular re-sync). Only phones with the channel code can read it. Needs the YCC server "
+                + "(2026-12-08 or later). Changes are saved straight away.");
+        box.addView(note);
+        final android.widget.CheckBox on = new android.widget.CheckBox(a);
+        on.setText("Use the team cache");
+        on.setChecked(prefs.teamCacheFile());
+        box.addView(on);
+        TextView tl = new TextView(a);
+        tl.setText("Cache time");
+        box.addView(tl);
+        final android.widget.Spinner days = new android.widget.Spinner(a);
+        String[] names = new String[Prefs.TEAM_CACHE_DAYS.length];
+        int sel = 0;
+        for (int i = 0; i < names.length; i++) {
+            int n = Prefs.TEAM_CACHE_DAYS[i];
+            names[i] = n == 1 ? "1 day" : n + " days";
+            if (n <= prefs.teamCacheDays()) sel = i;
+        }
+        android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(a, android.R.layout.simple_spinner_item, names);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        days.setAdapter(ad);
+        days.setSelection(sel);
+        days.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                prefs.setTeamCacheDays(Prefs.TEAM_CACHE_DAYS[pos]);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> p) {
+            }
+        });
+        box.addView(days);
+        final String[] keys = {"msgs", "locs", "cot", "voice", "pm", "others"};
+        String[] labels = {"Messages (with reports and map points)", "Locations (kept 24 h at most)",
+                "CoT (TAK markers and TAK users' positions)", "Voice recordings (larger files: up to 1 MB a clip)",
+                "Private messages and voice messages (locked to the recipient, kept 24 h at most)",
+                "Also upload messages from phones without the team cache"};
+        final android.widget.CheckBox[] boxes = new android.widget.CheckBox[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            final String k = keys[i];
+            boxes[i] = new android.widget.CheckBox(a);
+            boxes[i].setText(labels[i]);
+            boxes[i].setChecked(prefs.teamCacheType(k));
+            boxes[i].setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(android.widget.CompoundButton b, boolean c) {
+                    prefs.setTeamCacheType(k, c);
+                    org.communitycomms.app.msg.FileCache.soon();
+                }
+            });
+            box.addView(boxes[i]);
+        }
+        final android.widget.CheckBox ask = new android.widget.CheckBox(a);
+        ask.setText("Ask team phones to upload my messages (this phone does not upload its own)");
+        ask.setChecked(prefs.teamCacheAsk());
+        ask.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean c) {
+                prefs.setTeamCacheAsk(c);
+                org.communitycomms.app.msg.FileCache.ownUploads = false;
+            }
+        });
+        box.addView(ask);
+        TextView flagNote = new TextView(a);
+        flagNote.setTextSize(12);
+        flagNote.setText(org.communitycomms.app.msg.FileCache.ownUploads
+                ? "Now: this phone uploads its own messages and position; team phones leave them to it."
+                : "Now: team phones with the team cache upload this phone's messages and position for it (it is not "
+                + "uploading: no LAN storage login, the server not reached yet, the team cache off, or asked above).");
+        box.addView(flagNote);
+        TextView vnote = new TextView(a);
+        vnote.setTextSize(12);
+        vnote.setText("Voice: this phone's own transmissions (with Record all voice on) go up; missed clips are fetched, up "
+                + "to 6 at a time.");
+        box.addView(vnote);
+        final Button sync = new Button(a);
+        sync.setText("Sync now");
+        sync.setAllCaps(false);
+        box.addView(sync);
+        final Runnable enable = new Runnable() {
+            @Override
+            public void run() {
+                days.setEnabled(on.isChecked());
+                sync.setEnabled(on.isChecked());
+                for (android.widget.CheckBox b : boxes) b.setEnabled(on.isChecked());
+            }
+        };
+        enable.run();
+        on.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean c) {
+                prefs.setTeamCacheFile(c);
+                enable.run();
+                if (c) org.communitycomms.app.msg.FileCache.soon();
+            }
+        });
+        final TextView lr = new TextView(a);
+        lr.setTextSize(12);
+        String last = org.communitycomms.app.msg.FileCache.lastResult;
+        lr.setText(last.length() > 0 ? "Last run: " + last : "");
+        box.addView(lr);
+        sync.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                org.communitycomms.app.msg.FileCache.syncNow();
+                lr.setText("Syncing within 10 seconds (on a private channel on air, with the server reachable)…");
+                lr.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        lr.setText("Last run: " + org.communitycomms.app.msg.FileCache.lastResult);
+                    }
+                }, 15000);
+            }
+        });
     }
 
     private static EditText field(Activity a, LinearLayout box, String label, String value, int type) {

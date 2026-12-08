@@ -85,6 +85,16 @@ public final class SettingsActivity extends Activity {
         setupFloatPtt();
         announce.setChecked(prefs.announcePoi());
         catchUp.setChecked(prefs.catchUp());
+        CheckBox tcf = (CheckBox) findViewById(R.id.team_cache_file);
+        if (tcf != null) {
+            tcf.setChecked(prefs.teamCacheFile());
+            tcf.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                    prefs.setTeamCacheFile(on);
+                }
+            });
+        }
         every.setText(String.valueOf(prefs.catchUpEveryMin()));
         window.setText(String.valueOf(prefs.catchUpWindowMin()));
         wipe.setChecked(prefs.wipeOnBadPin() && PinLock.isSet(this));
@@ -368,6 +378,20 @@ public final class SettingsActivity extends Activity {
                 prefs.setCallEnabled(on);
             }
         });
+        if (callOn.getParent() instanceof android.view.ViewGroup) { // private calls: what happens to channel voice meanwhile
+            android.view.ViewGroup pg = (android.view.ViewGroup) callOn.getParent();
+            CheckBox pq = new CheckBox(this);
+            pq.setText("During a private call, play channel voice quietly (off: muted and saved to Chat)");
+            pq.setChecked(prefs.privateCallQuiet());
+            pq.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                @Override
+                public void onCheckedChanged(CompoundButton bt, boolean on) {
+                    prefs.setPrivateCallQuiet(on);
+                    RadioEngine.privQuiet = on;
+                }
+            });
+            pg.addView(pq, pg.indexOfChild(callOn) + 1);
+        }
         CheckBox silent = (CheckBox) findViewById(R.id.radio_silent_setting);
         silent.setChecked(prefs.radioSilent());
         silent.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {

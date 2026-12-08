@@ -17,10 +17,12 @@ import sys
 import threading
 import time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from struct import error as struct_error
 from urllib.parse import parse_qs, unquote, urlencode
 
 import admin
 import provision
+import teamcache
 
 ROOT = os.path.realpath(os.environ.get("YCC_ROOT", "/data"))
 PORT = int(os.environ.get("YCC_PORT", sys.argv[1] if len(sys.argv) > 1 else "47490"))
@@ -30,10 +32,11 @@ if not PASSWORD:
     sys.exit("Set YCC_PASSWORD")
 MAX_UPLOAD = int(os.environ.get("YCC_MAX_UPLOAD_MB", "2048")) * 1024 * 1024
 MAX_FORM = 300 * 1024 * 1024  # admin page posts (an APK upload)
-STORE_FOLDERS = ("Maps cache", "Updates", "Logs", "Data", "DRYAD", "Configs", "Missions", "T.REX Arms Topo Map", "Personal")
+STORE_FOLDERS = ("Maps cache", "Updates", "Logs", "Data", "DRYAD", "Configs", "Missions", "T.REX Arms Topo Map", "Personal", "TeamCache")
 for sub in ("Maps cache", "Updates"):
     os.makedirs(os.path.join(ROOT, "YCC", sub), exist_ok=True)
 admin.init(ROOT, USER, PASSWORD)
+teamcache.init(ROOT)
 
 # Login form sessions (for browsers with no Basic auth prompt). In memory: a restart logs everyone out.
 COOKIE = "ycc_session"
@@ -101,11 +104,13 @@ class H(SimpleHTTPRequestHandler):
     def end_headers(self):
         # The app download: never cached, and saved under a name with its version, so a TV or phone that kept an
         # older YCC.apk in its downloads cannot install that one by mistake.
-        if self.command in ("GET", "HEAD") and unquote(self.path.split("?")[0]).endswith("/Updates/YCC.apk"):
+        p = unquote(self.path.split("?")[0])
+        if self.command in ("GET", "HEAD") and (p.endswith("/Updates/YCC.apk") or p.endswith("/Updates/YCC-site.apk")):
             v = apk_version()
+            base = "YCC-site" if p.endswith("YCC-site.apk") else "YCC"
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Disposition", 'attachment; filename="YCC-0.1.%s.apk"' % v if v
-                             else 'attachment; filename="YCC.apk"')
+            self.send_header("Content-Disposition", 'attachment; filename="%s-0.1.%s.apk"' % (base, v) if v
+                             else 'attachment; filename="%s.apk"' % base)
         super().end_headers()
 
     def done(self, code):
@@ -116,8 +121,10 @@ class H(SimpleHTTPRequestHandler):
     def ok_auth(self):
         if self.headers.get("Authorization") == admin.auth():
             return True
-        if self.path.startswith("/webadmin") and session_ok(self):
+        if self.path.startswith("/webadmin") and (session_ok(self) or admin.portal_open()):
             return True
+        if not self.path.startswith("/webadmin") and admin.phones_open():
+            return True  # login turned off on the Login tab (hidden files stay unserved: see local())
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="YCC"')
         if self.path.startswith("/webadmin"):
@@ -199,7 +206,56 @@ class H(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def team_cache(self, method):
+        """The team cache store (server/teamcache.py): True if this request was one of its addresses."""
+        r = teamcache.route(self.path)
+        if r is None:
+            return False
+        if not self.ok_auth():
+            return True
+        ch, vid = r
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            if method == "POST" and vid is None:
+                if n > teamcache.MAX_POST:
+                    return self.done(413) or True
+                stored, skipped = teamcache.post(ch, self.rfile.read(n), self.headers.get("X-YCC-Sender", ""),
+                                                 self.headers.get("X-YCC-Keep-Days", "7"))
+                self.send_page(("stored %d, already had %d\n" % (stored, skipped)).encode(), ctype="text/plain")
+            elif method == "GET" and vid is None:
+                body, enc = teamcache.get(ch, self.path.partition("?")[2], "gzip" in self.headers.get("Accept-Encoding", ""))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                if enc:
+                    self.send_header("Content-Encoding", enc)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+            elif method == "PUT" and vid is not None:
+                if n > teamcache.MAX_VOICE:
+                    return self.done(413) or True
+                teamcache.put_voice(ch, vid, self.rfile.read(n), self.headers.get("X-YCC-Sender", ""))
+                self.done(201)
+            elif method in ("GET", "HEAD") and vid is not None:
+                data = teamcache.get_voice(ch, vid)
+                if data is None:
+                    return self.done(404) or True
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if method == "GET":
+                    self.wfile.write(data)
+            else:
+                self.done(405)
+        except (ValueError, IndexError, struct_error):
+            self.done(400)
+        return True
+
     def do_POST(self):
+        if self.team_cache("POST"):
+            return
         login = self.path.split("?")[0].rstrip("/") == "/webadmin/login"
         if not self.is_admin() and not login:
             return self.done(405)
@@ -255,9 +311,11 @@ class H(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if self.team_cache("GET"):
+            return
         path, _, query = self.path.partition("?")
         if path.rstrip("/") == "/webadmin/login":
-            if session_ok(self) or self.headers.get("Authorization") == admin.auth():
+            if session_ok(self) or admin.portal_open() or self.headers.get("Authorization") == admin.auth():
                 return self.redirect("/webadmin")
             return self.send_page(login_page())
         if path.rstrip("/") == "/webadmin/logout":
@@ -265,6 +323,24 @@ class H(SimpleHTTPRequestHandler):
         if self.is_admin():
             if self.ok_auth():
                 self.send_page(admin.page(query, host=self.headers.get("Host", "")))
+            return
+        if path.rstrip("/") == "/webadmin/cache-installer.sh":  # the team cache installer, files inside
+            if self.ok_auth():
+                self.send_page(admin.cache_admin.installer_script(), ctype="text/x-shellscript; charset=utf-8")
+            return
+        if path in ("/webadmin/positions.gpx", "/webadmin/positions.csv"):  # the team cache's position history
+            if self.ok_auth():
+                qs = parse_qs(query)
+                r = admin.cache_admin.positions_export(qs.get("ch", [""])[0], path.rsplit(".", 1)[1], qs.get("h", ["0"])[0])
+                if r is None:
+                    return self.done(404)
+                self.send_response(200)
+                self.send_header("Content-Type", r[1])
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % r[2])
+                self.send_header("Content-Length", str(len(r[0])))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(r[0])
             return
         if path.startswith("/webadmin/doc/"):
             if self.ok_auth():
@@ -286,10 +362,14 @@ class H(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_HEAD(self):
+        if self.team_cache("HEAD"):
+            return
         if self.public() or self.ok_auth():
             super().do_HEAD()
 
     def do_PUT(self):
+        if self.team_cache("PUT"):
+            return
         if not self.ok_auth():
             return
         p = self.local()
@@ -297,7 +377,7 @@ class H(SimpleHTTPRequestHandler):
         if p is None or p == ROOT or n > MAX_UPLOAD:
             return self.done(403)
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = p + ".part"
+        tmp = "%s.%s.part" % (p, os.urandom(4).hex())  # its own name: two uploads at once never mix
         with open(tmp, "wb") as f:
             left = n
             while left > 0:  # streamed, so large videos never sit in memory

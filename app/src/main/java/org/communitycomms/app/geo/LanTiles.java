@@ -418,6 +418,65 @@ public final class LanTiles {
         return sb.toString();
     }
 
+    /** The answer to {@link #call}: HTTP code (-1 = unreachable), body, and bytes sent and received on the wire. */
+    public static final class Reply {
+        public int code = -1;
+        public byte[] body = new byte[0];
+        public long sent, received;
+    }
+
+    /**
+     * A request to the YCC server (the team cache store): method, path under the storage address, query (or null),
+     * body (or null), extra headers as name, value pairs. Asks for gzip and counts the bytes as they travel.
+     */
+    public Reply call(String method, String rel, String query, byte[] body, String... headers) {
+        Reply r = new Reply();
+        if (!up()) return r;
+        HttpURLConnection c = null;
+        try {
+            c = open(pathUrl(rel) + (query == null ? "" : "?" + query), method);
+            c.setRequestProperty("Accept-Encoding", "gzip");
+            for (int i = 0; i + 1 < headers.length; i += 2) c.setRequestProperty(headers[i], headers[i + 1]);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/octet-stream");
+                c.setFixedLengthStreamingMode(body.length);
+                OutputStream os = c.getOutputStream();
+                os.write(body);
+                os.close();
+                r.sent = body.length;
+            }
+            r.code = c.getResponseCode();
+            ok();
+            InputStream in = r.code < 400 ? c.getInputStream() : c.getErrorStream();
+            if (in != null) {
+                ByteArrayOutputStream raw = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) raw.write(buf, 0, n);
+                in.close();
+                byte[] b = raw.toByteArray();
+                r.received = b.length;
+                if ("gzip".equalsIgnoreCase(c.getHeaderField("Content-Encoding"))) {
+                    java.util.zip.GZIPInputStream g = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(b));
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    while ((n = g.read(buf)) > 0) bo.write(buf, 0, n);
+                    g.close();
+                    b = bo.toByteArray();
+                }
+                r.body = b;
+            }
+        } catch (java.io.IOException e) {
+            markDown();
+            r.code = -1;
+        } catch (Exception e) {
+            r.code = -1;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return r;
+    }
+
     /** A file's bytes (rel like "Updates/version.txt"), or null if missing / unreachable. */
     public byte[] getPath(String rel) {
         if (!up()) return null;

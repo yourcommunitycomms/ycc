@@ -46,6 +46,13 @@ public final class FileTransfer {
         void onFileReceived(Incoming in);
     }
 
+    /** Decides from an OFFER whether to fetch a file at all (a private voice message is fetched only by its recipient). */
+    public interface OfferFilter {
+        boolean wanted(String name, String mime);
+    }
+
+    public static volatile OfferFilter offerFilter;
+
     private static final String TAG = "FileTransfer";
     private static final Charset UTF8 = Charset.forName("UTF-8");
     public static final int CHUNK = 1150;
@@ -388,6 +395,8 @@ public final class FileTransfer {
         int nl = b[p++] & 0xff;
         String name = safeName(new String(b, p, nl, UTF8));
         if (chunk <= 0 || count <= 0 || size < 0 || (size + chunk - 1) / chunk > count + 1) return;
+        OfferFilter filter = offerFilter;
+        if (filter != null && !filter.wanted(name, mime)) return; // not for this phone: never fetched
         Incoming in = new Incoming(sender, from, id, name, mime, size, chunk, count, sha);
         if (size > MAX_RECEIVE_BYTES) {
             in.failed = true;

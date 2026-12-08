@@ -10,7 +10,9 @@ public final class ContactsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        setTitle(R.string.contacts);
+        String me = new Prefs(this).callsign();
+        // "Contacts for ALPHA83": whose list this is (the title bar shortens it with ... on a small screen)
+        setTitle(me == null || me.trim().isEmpty() ? getString(R.string.contacts) : getString(R.string.contacts) + " for " + me.trim());
         panel = new ContactsPanel(this);
         setContentView(panel.view());
     }

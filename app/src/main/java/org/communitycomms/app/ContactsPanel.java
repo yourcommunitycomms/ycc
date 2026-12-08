@@ -23,6 +23,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.communitycomms.app.geo.Geo;
+import org.communitycomms.app.geo.LanTiles;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -122,7 +123,11 @@ final class ContactsPanel {
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
-                if (pos < items.size() && items.get(pos) instanceof Contacts.Contact) details((Contacts.Contact) items.get(pos));
+                if (pos < items.size() && items.get(pos) instanceof Contacts.Contact) {
+                    Contacts.Contact c = (Contacts.Contact) items.get(pos);
+                    if (c.teamCache) useCache(c);
+                    else details(c);
+                }
             }
         });
     }
@@ -192,7 +197,7 @@ final class ContactsPanel {
         group();
         long now = System.currentTimeMillis();
         int online = 0;
-        for (Contacts.Contact c : rows) if (c.online(now)) online++;
+        for (Contacts.Contact c : rows) if (c.online(now) && !c.teamCache) online++;
         header.setText(online + " online, " + rows.size() + " known"
                 + (locked() ? ". Locked: notes are hidden." : ". Tap someone for the map and notes.")
                 + (me == null ? "\nNo recent GPS fix of your own, so no distances yet." : ""));
@@ -239,6 +244,7 @@ final class ContactsPanel {
 
     /** One line: "● NAME  Away · 87% · ↗ 1.2 km NE · 2m ago". */
     private CharSequence describeShort(Contacts.Contact c) {
+        if (c.teamCache) return describeCache(c, true);
         long now = System.currentTimeMillis();
         boolean on = c.online(now);
         SpannableStringBuilder sb = new SpannableStringBuilder();
@@ -263,6 +269,7 @@ final class ContactsPanel {
 
     private CharSequence describe(Contacts.Contact c) {
         if (compact()) return describeShort(c);
+        if (c.teamCache) return describeCache(c, false);
         long now = System.currentTimeMillis();
         boolean on = c.online(now);
         SpannableStringBuilder sb = new SpannableStringBuilder();
@@ -390,6 +397,38 @@ final class ContactsPanel {
                 row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 return row;
             }
+            if (c.teamCache) { // a team cache server: no call or path; Message goes to its team (it keeps team messages)
+                buttons.addView(small(cacheState(c) == 0 ? "In use ✓" : "Use", new Runnable() {
+                    @Override
+                    public void run() {
+                        useCache(c);
+                    }
+                }));
+                buttons.addView(small(small ? "Msg team" : "Message team", new Runnable() {
+                    @Override
+                    public void run() {
+                        int slot = slotOf(c.heardOn);
+                        RadioService rs = RadioService.instance();
+                        if (rs == null || slot < 0 || rs.engineFor(slot) == null) {
+                            Toast.makeText(a, "Not on team " + c.heardOn + ": talk or listen on it first", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        List<Integer> one = new ArrayList<Integer>();
+                        one.add(slot);
+                        MainActivity.messageTeams(a, one);
+                    }
+                }));
+                if (!small && !locked()) buttons.addView(small("Remove", new Runnable() {
+                    @Override
+                    public void run() {
+                        confirmRemove(c);
+                    }
+                }), 0);
+                row.addView(buttons, new LinearLayout.LayoutParams(small ? LinearLayout.LayoutParams.WRAP_CONTENT
+                        : LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                return row;
+            }
             buttons.addView(small(small ? "Msg" : "Message", new Runnable() {
                 @Override
                 public void run() {
@@ -445,7 +484,7 @@ final class ContactsPanel {
         boolean onAir = rs != null && rs.engine() != null && slot == new Prefs(a).activeSlot();
         int online = 0;
         long now = System.currentTimeMillis();
-        for (Contacts.Contact c : rows) if (letter.equals(c.heardOn) && c.online(now)) online++;
+        for (Contacts.Contact c : rows) if (letter.equals(c.heardOn) && c.online(now) && !c.teamCache) online++;
         LinearLayout row = new LinearLayout(a);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setBackgroundColor(0xff1f3d2b);
@@ -475,6 +514,126 @@ final class ContactsPanel {
         row.addView(m);
         row.addView(c);
         return row;
+    }
+
+    // ---- team cache servers (presence flag bit 6) ----
+
+    private static String normUrl(String u) {
+        if (u == null) return "";
+        u = u.trim().replaceFirst("://[^/@]*@", "://").toLowerCase(java.util.Locale.US);
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        return u;
+    }
+
+    /** 0 = this phone uses this team cache, 1 = it uses none (or no LAN storage), 2 = it uses another server, 3 = no address. */
+    private int cacheState(Contacts.Contact c) {
+        if (c.cacheUrl.length() == 0) return 3;
+        LanTiles lan = new LanTiles(a);
+        if (!lan.configured()) return 1;
+        if (!normUrl(lan.base()).equals(normUrl(c.cacheUrl))) return 2;
+        return new Prefs(a).teamCacheFile() ? 0 : 1;
+    }
+
+    /** "[server] CACHE  Team cache · online" and what tapping does. */
+    @SuppressWarnings("deprecation")
+    private CharSequence describeCache(Contacts.Contact c, boolean oneLine) {
+        long now = System.currentTimeMillis();
+        boolean on = c.online(now);
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        android.graphics.drawable.Drawable d = a.getResources().getDrawable(R.drawable.ic_server);
+        int px = (int) (18 * a.getResources().getDisplayMetrics().density);
+        d.setBounds(0, 0, px, px);
+        sb.append("S ");
+        sb.setSpan(new android.text.style.ImageSpan(d, android.text.style.ImageSpan.ALIGN_BASELINE), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int start = sb.length();
+        sb.append(c.name).append("  Team cache · ").append(on ? "online" : "offline");
+        sb.setSpan(new ForegroundColorSpan(on ? 0xff90caf9 : 0xff9e9e9e), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (!oneLine) sb.setSpan(new RelativeSizeSpan(1.15f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (!on && c.lastSeenMs > 0) sb.append(oneLine ? " · " : "\nlast heard ").append(Geo.age(now - c.lastSeenMs));
+        if (oneLine) return sb;
+        if (c.heardOn.length() > 0) sb.append(on ? "\non " : " on ").append(c.heardOn);
+        if (c.cacheUrl.length() > 0) sb.append("\nServer: ").append(c.cacheUrl).append(c.cacheLogin ? " (needs the login)" : "");
+        int st = cacheState(c), hs = sb.length();
+        sb.append(st == 0 ? "\nThis phone uses this team cache" : st == 1 ? "\nTap to use this team cache"
+                : st == 2 ? "\nThis phone uses another server: tap to switch to this cache" : "\nIt did not send its address (older server)");
+        sb.setSpan(new ForegroundColorSpan(st == 0 ? 0xffa5d6a7 : 0xfff0c75e), hs, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sb;
+    }
+
+    /** Tap on a team cache: start using it (LAN storage address + Team cache on, the login asked for here, never sent). */
+    private void useCache(final Contacts.Contact c) {
+        final int st = cacheState(c);
+        if (st == 3) {
+            Toast.makeText(a, c.name + " did not send its server address: set the LAN storage by hand (Settings > Data)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (st == 0) {
+            new android.app.AlertDialog.Builder(a).setTitle(c.name + " (team cache)")
+                    .setMessage("This phone already uses this team cache:\n" + c.cacheUrl)
+                    .setPositiveButton("Sync now", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface di, int w) {
+                            org.communitycomms.app.msg.FileCache.syncNow();
+                            Toast.makeText(a, "Team cache: syncing now", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNeutralButton("Settings", new android.content.DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(android.content.DialogInterface di, int w) {
+                            LanStorageDialog.show(a, null);
+                        }
+                    })
+                    .setNegativeButton("Close", null).show();
+            return;
+        }
+        LanTiles lan = new LanTiles(a);
+        String msg = (st == 2 ? "This phone uses another server now:\n" + normUrl(lan.base()) + "\n\nSwitch its LAN storage (maps cache) and "
+                + "team cache to " + c.name + "?\n" : "Use " + c.name + " as this phone's LAN storage (maps cache) and team cache?\n")
+                + c.cacheUrl + (c.cacheLogin ? "\n\nThis server needs the phones' login: ask your team for the user and password." : "");
+        new android.app.AlertDialog.Builder(a).setTitle(st == 2 ? "Switch to this cache?" : "Use this team cache?")
+                .setMessage(msg)
+                .setPositiveButton(st == 2 ? "Switch" : "Use it", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface di, int w) {
+                        if (c.cacheLogin) askCacheLogin(c);
+                        else applyCache(c, "", "");
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void askCacheLogin(final Contacts.Contact c) {
+        float d = a.getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = (int) (16 * d);
+        box.setPadding(p, p / 2, p, 0);
+        final EditText user = new EditText(a);
+        user.setHint("User");
+        user.setSingleLine(true);
+        user.setText("ycc");
+        final EditText pass = new EditText(a);
+        pass.setHint("Password");
+        pass.setSingleLine(true);
+        pass.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(user);
+        box.addView(pass);
+        new android.app.AlertDialog.Builder(a).setTitle("Login for " + c.name).setView(box)
+                .setPositiveButton("Save", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface di, int w) {
+                        applyCache(c, user.getText().toString().trim(), pass.getText().toString());
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void applyCache(final Contacts.Contact c, String user, String pass) {
+        new LanTiles(a).save(c.cacheUrl, user, pass, false); // this phone only: never shared on the channel
+        new Prefs(a).setTeamCacheFile(true);
+        org.communitycomms.app.msg.FileCache.syncNow();
+        Toast.makeText(a, "Using " + c.name + ": LAN storage and team cache set, syncing now", Toast.LENGTH_LONG).show();
+        adapter.notifyDataSetChanged();
     }
 
     private android.widget.Button small(String text, final Runnable r) {
@@ -530,8 +689,29 @@ final class ContactsPanel {
                 .show();
     }
 
-    private void callPerson(Contacts.Contact c) {
-        confirmCall(slotOf(c.heardOn), c.name, c.name);
+    private void callPerson(final Contacts.Contact c) {
+        final int slot = slotOf(c.heardOn);
+        RadioService rs = RadioService.instance();
+        // The same two choices every time; when a private call cannot be made yet, the choice says why.
+        String why = null;
+        if (rs == null || rs.messages() == null || rs.engine() == null) why = "join a channel first";
+        else if (slot < 0 || rs.engineFor(slot) == null || rs.engineFor(slot) != rs.engine())
+            why = c.name + " is not on the channel you talk on";
+        else if (rs.messages().keyOf(c.name) == null)
+            why = "waiting for " + c.name + "'s private key (sent within a minute of being on a channel together; both phones need this version)";
+        final String privateWhy = why;
+        new AlertDialog.Builder(a).setTitle("Call " + c.name)
+                .setItems(new String[]{"Radio call\nRings their phone; replies go to the team",
+                                "Private call\n" + (why == null ? "Only you two hear it" : "Not yet: " + why)},
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                if (w == 0) confirmCall(slot, c.name, c.name);
+                                else if (privateWhy != null) Toast.makeText(a, "Private call not possible yet: " + privateWhy, Toast.LENGTH_LONG).show();
+                                else PrivateCallActivity.call(a, c.name);
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     private void confirmCall(final int slot, final String name, String who) {

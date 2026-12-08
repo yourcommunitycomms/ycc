@@ -448,6 +448,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
         addConferencePart();
         confBar = ConferenceBar.attach(this, 4);
+        privBar = PrivateCallBar.attach(this, 4);
         onJoinState("Not on a channel", false);
         renderSlots();
         firstStartWizard();
@@ -3193,7 +3194,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     // ---- call and radio silent ----
 
-    /** Call asks first (so it is never rung by accident): everyone, one person on the channel, or cancel. */
+    /** Call asks first: a radio call (rings, replies go to everyone) or a private call (one person, only you two hear). */
     private void callEveryone() {
         if (prefs.radioSilent()) {
             Toast.makeText(this, "Radio silent: call not sent", Toast.LENGTH_SHORT).show();
@@ -3204,6 +3205,62 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             Toast.makeText(this, "Join a channel first", Toast.LENGTH_SHORT).show();
             return;
         }
+        if (PrivateCall.busy()) { // back to the call screen
+            startActivity(new android.content.Intent(this, PrivateCallActivity.class).putExtra(PrivateCallActivity.EXTRA_OUT, true));
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Call")
+                .setItems(new String[]{"Radio call (everyone)\nRings their phones; they acknowledge and replies go to everyone",
+                        "Private call (one person)\nOnly you two hear it; if they do not answer, leave a voice message or text"},
+                        new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int which) {
+                                if (which == 0) radioCall();
+                                else privateCall();
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /** Private call: anyone whose private key is known; those on the channel now first. */
+    private void privateCall() {
+        RadioEngine e = engine();
+        if (e == null) return;
+        final List<String> all = PrivateCall.callable();
+        long now = System.currentTimeMillis();
+        final List<String> names = new ArrayList<String>();
+        List<String> labels = new ArrayList<String>();
+        for (int pass = 0; pass < 2; pass++) {
+            for (String n : all) {
+                boolean on = false;
+                for (RadioEngine.Station s : e.stations()) on |= s.name.equalsIgnoreCase(n) && now - s.lastSeenMs < Contacts.ONLINE_MS;
+                if (on != (pass == 0)) continue;
+                names.add(n);
+                labels.add(n + (on ? "  (on " + label(slot) + " now)" : "  (not heard now)"));
+            }
+        }
+        if (names.isEmpty()) {
+            Toast.makeText(this, "Nobody's private key is known yet: it arrives within a minute of them joining a channel with you", Toast.LENGTH_LONG).show();
+            return;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Private call to")
+                .setItems(labels.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface d, int which) {
+                        PrivateCallActivity.call(MainActivity.this, names.get(which));
+                    }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /** Radio call: everyone, or one person on the channel (replies still go to everyone). */
+    private void radioCall() {
+        RadioEngine e = engine();
+        if (e == null) return;
         final List<String> who = new ArrayList<String>();
         long now = System.currentTimeMillis();
         for (RadioEngine.Station s : e.stations()) {
@@ -3214,7 +3271,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         items.add("Everyone on " + label(slot));
         for (String n : who) items.add(n);
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Call (rings their phone)")
+                .setTitle("Radio call (rings their phone)")
                 .setItems(items.toArray(new String[0]), new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int which) {
@@ -4733,9 +4790,21 @@ public final class MainActivity extends Activity implements RadioService.Ui {
 
     private boolean shownInCall;
 
+    private PrivateCallBar privBar;
+    private boolean shownPrivate;
+
     /** PTT and the conference button follow the call: Mute / Unmute and Leave while in it. */
     private void renderConference() {
         if (confBar != null) confBar.refresh();
+        if (privBar != null) privBar.refresh();
+        String pw = PrivateCallBar.pttWords(isTransmitting());
+        if (pw != null && ptt != null) { // private call: the PTT says who hears it
+            if (!pw.contentEquals(ptt.getText())) ptt.setText(pw);
+            shownPrivate = true;
+        } else if (shownPrivate && ptt != null) {
+            shownPrivate = false;
+            if (!isTransmitting()) ptt.setText(pttWord());
+        }
         if (confButton == null) return;
         boolean call = Conference.inCall;
         confButton.setText(call ? "Leave call" : "");
@@ -5438,7 +5507,9 @@ public final class MainActivity extends Activity implements RadioService.Ui {
             ptt.setText(on ? "VOX: TRANSMITTING" : "VOX: listening");
         } else {
             ptt.setEnabled(joined);
-            if (on) ptt.setText(R.string.ptt_tx);
+            String pw = PrivateCallBar.pttWords(on);
+            if (pw != null) ptt.setText(pw);
+            else if (on) ptt.setText(R.string.ptt_tx);
         else ptt.setText(pttWord());
         }
     }

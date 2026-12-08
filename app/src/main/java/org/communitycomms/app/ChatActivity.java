@@ -681,7 +681,12 @@ public final class ChatActivity extends Activity {
             String kind = m.type == MessageLog.TYPE_REPORT ? "  REPORT" : m.type == MessageLog.TYPE_POI ? "  MAP POINT"
                     : m.type == MessageLog.TYPE_FILE ? (m.isImage() ? "  PICTURE" : "  FILE") : m.ack ? "  AUTO ACK" : "";
             if (m.privateTo.length() > 0) kind = m.mine ? "  PRIVATE to " + m.privateTo : "  PRIVATE to me";
-            if (m.mime.startsWith("audio/")) kind = "  VOICE (tap to play)";
+            if (m.mime.startsWith("audio/")) kind = m.privateTo.length() > 0 ? kind + "  VOICE (tap to play)" : "  VOICE (tap to play)";
+            if (m.mine && m.privateTo.length() > 0 && m.proof != 0) { // sent here with a receipt asked for
+                kind += m.delivered ? "  ✓ Delivered"
+                        : System.currentTimeMillis() - m.time > org.communitycomms.app.msg.MessageCenter.PRIVATE_KEEP_MS ? "  · not delivered"
+                        : "  · waiting to deliver";
+            }
             if (watched(m.channelTag)) kind += "  · LISTEN ONLY";
             String src = sources.get(m.channelTag);
             String line = (m.mine ? "Me" : m.creator) + "  " + when(m.time) + kind + (src != null ? "  · " + src : "");

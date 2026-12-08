@@ -54,6 +54,8 @@ public final class MessageCenter {
     }
 
     public static final int KIND_TEXT = 1, KIND_REPORT = 2, KIND_DIGEST = 3, KIND_REQUEST = 4, KIND_ACK = 5, KIND_PRIVATE = 6, KIND_KEY = 7;
+    /** Delivery receipt for a private message or voice message; private call signalling (PrivateCall). */
+    public static final int KIND_RECEIPT = 10, KIND_PCALL = 11;
     /** Largest body we put in one UDP packet (FileTransfer uses the same size for its chunks). */
     public static final int MAX_BODY = 1150;
     private static final Charset UTF8 = Charset.forName("UTF-8");
@@ -69,6 +71,12 @@ public final class MessageCenter {
     public MessageCenter(Context c, Air air) {
         this.ctx = c.getApplicationContext();
         this.air = air;
+        org.communitycomms.app.net.FileTransfer.offerFilter = new org.communitycomms.app.net.FileTransfer.OfferFilter() {
+            @Override
+            public boolean wanted(String name, String mime) {
+                return voicemailWanted(name);
+            }
+        };
     }
 
     /** The engine these messages go out on (the channel on air, or a listened one). */
@@ -253,6 +261,7 @@ public final class MessageCenter {
             transmit(e, m);
             halowWarn(m.type == MessageLog.TYPE_REPORT ? "scheduled report" : "message");
         }
+        if (!e.isMonitor()) retryPrivate(e);
     }
 
     /** Sends an entry's full body (twice: broadcast has no retries). */
@@ -263,6 +272,19 @@ public final class MessageCenter {
             recentlyOnAir.put(m.id, System.currentTimeMillis());
         }
         e.sendChatBody(body, 2);
+        FileCache.changed();
+    }
+
+    /** Team cache file: a message read from the LAN storage, taken in exactly like one heard on air (ids dedupe). */
+    public void acceptCached(int kind, long id, long time, String creator, byte[] data, int tag) {
+        byte[] c = trunc(creator.getBytes(UTF8), 32);
+        ByteBuffer b = ByteBuffer.allocate(8 + 8 + 1 + c.length + 2 + data.length);
+        b.putLong(id).putLong(Math.max(0, System.currentTimeMillis() - time)).put((byte) c.length).put(c).putShort((short) data.length).put(data);
+        b.flip();
+        try {
+            onFull(kind, b, tag);
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private static byte[] encodeFull(MessageLog.Entry m) {
@@ -279,8 +301,12 @@ public final class MessageCenter {
             return null;
         }
         long age = Math.max(0, System.currentTimeMillis() - m.time);
-        ByteBuffer b = ByteBuffer.allocate(1 + 8 + 8 + 1 + c.length + 2 + data.length);
+        // One byte after the text (2026-12-08; older phones ignore it): bit 0 = the creator's phone uploads its own
+        // items to the team cache. Left out when not known (someone else's message from an older app).
+        Boolean up = m.mine ? Boolean.valueOf(FileCache.ownUploads) : FileCache.flagOf(m.id);
+        ByteBuffer b = ByteBuffer.allocate(1 + 8 + 8 + 1 + c.length + 2 + data.length + (up != null ? 1 : 0));
         b.put((byte) kind).putLong(m.id).putLong(age).put((byte) c.length).put(c).putShort((short) data.length).put(data);
+        if (up != null) b.put((byte) (up ? 1 : 0));
         return b.array();
     }
 
@@ -300,11 +326,13 @@ public final class MessageCenter {
             else if (kind == KIND_DIGEST) onDigest(b, e);
             else if (kind == KIND_REQUEST) onRequest(b, e);
             else if (kind == KIND_KEY) onKey(fromName, b);
-            else if (kind == KIND_PRIVATE) onPrivate(b, e.channelTag());
+            else if (kind == KIND_PRIVATE) onPrivate(b, e.channelTag(), 0);
+            else if (kind == KIND_RECEIPT) onReceipt(b);
+            else if (kind == KIND_PCALL) org.communitycomms.app.PrivateCall.onSignal(ctx, fromName, b);
             else if (kind == KIND_VOICE) onVoice(b, e);
             else if (kind == org.communitycomms.app.TrackShare.KIND_TRACK) org.communitycomms.app.TrackShare.onMessage(ctx, fromName, b);
-        } catch (RuntimeException ignored) {
-            // malformed
+        } catch (RuntimeException ex) {
+            android.util.Log.w("MessageCenter", "chat body from " + fromName + " not taken in", ex);
         }
     }
 
@@ -315,6 +343,7 @@ public final class MessageCenter {
         m.creator = str(b, b.get() & 0xff);
         byte[] data = new byte[b.getShort() & 0xffff];
         b.get(data);
+        if (b.hasRemaining()) FileCache.noteFlag(m.id, (b.get() & 1) != 0);
         synchronized (recentlyOnAir) {
             recentlyOnAir.put(m.id, System.currentTimeMillis());
         }
@@ -347,6 +376,7 @@ public final class MessageCenter {
                 air.onNewMessage(m);
             }
             maybeAcknowledge(m);
+            if (!m.ack) FileCache.heard(); // the team cache may keep it for a phone without the cache
         }
     }
 
@@ -355,13 +385,36 @@ public final class MessageCenter {
     /** Public keys heard on the channel: callsign → DER. */
     private final Map<String, byte[]> keys = new HashMap<String, byte[]>();
 
-    /** Callsigns we can send a private message to (they announced a key on this channel). */
+    /** Private messages and voice messages are resent (until their receipt comes back) for this long. */
+    public static final long PRIVATE_KEEP_MS = 24 * 3600000L;
+    /** A private voice message goes as a file named PVM-(id, 16 hex)-(recipient key fingerprint, 16 hex).ycp. */
+    public static final String PVM_PREFIX = "PVM-", PVM_MIME = "application/x-ycc-private";
+    private static final byte[] PVM_MAGIC = "YPV1".getBytes(Charset.forName("UTF-8"));
+    /** Id -> when it was last sent (private messages and voice messages waiting for their receipt). */
+    private final Map<Long, Long> lastTry = new HashMap<Long, Long>();
+    /** Id -> when its receipt was last sent. */
+    private final Map<Long, Long> receiptSent = new HashMap<Long, Long>();
+
+    /** Callsigns we can send a private message to: their key was heard (on any channel, kept between runs). */
     public List<String> privateRecipients() {
+        Map<String, String> byLower = new java.util.TreeMap<String, String>();
+        for (String n : PrivateKeys.knownNames(ctx)) byLower.put(n.toLowerCase(java.util.Locale.US), n);
         synchronized (keys) {
-            List<String> out = new ArrayList<String>(keys.keySet());
-            java.util.Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
-            return out;
+            for (String n : keys.keySet()) byLower.put(n.toLowerCase(java.util.Locale.US), n);
         }
+        byLower.remove(me().toLowerCase(java.util.Locale.US));
+        List<String> out = new ArrayList<String>(byLower.values());
+        java.util.Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
+        return out;
+    }
+
+    /** The private-message key for a callsign: heard this run, else kept from before. */
+    public byte[] keyOf(String name) {
+        synchronized (keys) {
+            byte[] k = keys.get(name);
+            if (k != null) return k;
+        }
+        return PrivateKeys.keyFor(ctx, name);
     }
 
     /** Announces this phone's public key (on join, every minute, and when someone new asks). */
@@ -389,6 +442,7 @@ public final class MessageCenter {
             isNew = !keys.containsKey(fromName);
             keys.put(fromName, der);
         }
+        PrivateKeys.remember(ctx, fromName, der);
         // A newcomer may not have ours yet: answer once, after a random pause.
         if (isNew) {
             main.postDelayed(new Runnable() {
@@ -400,16 +454,16 @@ public final class MessageCenter {
         }
     }
 
-    /** Sends text only `to` can read. Returns null if sent, else why not. */
+    /**
+     * Sends text only `to` can read. Returns null if sent, else why not. It is sent now, then again (same id) each time
+     * `to` is heard on the channel until their receipt comes back (up to 24 h), and through the team cache if on.
+     */
     public String sendPrivate(final String to, final String text) {
         final RadioEngine e = air.engine();
         if (e == null) return "Join a channel first";
         if (RadioEngine.radioSilent) return "Radio silent: private message not sent";
-        final byte[] der;
-        synchronized (keys) {
-            der = keys.get(to);
-        }
-        if (der == null) return to + " has not shared a private-message key on this channel yet";
+        final byte[] der = keyOf(to);
+        if (der == null) return to + " has not shared a private-message key yet (it is sent within a minute of them joining a channel with you)";
         final MessageLog.Entry m = new MessageLog.Entry();
         m.id = random.nextLong();
         m.type = MessageLog.TYPE_TEXT;
@@ -419,57 +473,334 @@ public final class MessageCenter {
         m.body = text;
         m.mine = true;
         m.privateTo = to;
+        m.proof = PrivateKeys.proof(m.id, trunc(text.getBytes(UTF8), 700));
         log().put(m);
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    byte[] sealed = PrivateKeys.seal(der, trunc(text.getBytes(UTF8), 700));
-                    byte[] c = trunc(m.creator.getBytes(UTF8), 32);
-                    ByteBuffer b = ByteBuffer.allocate(1 + 8 + 8 + 1 + c.length + 8 + 2 + sealed.length);
-                    b.put((byte) KIND_PRIVATE).putLong(m.id).putLong(0).put((byte) c.length).put(c)
-                            .putLong(PrivateKeys.fingerprint(der)).putShort((short) sealed.length).put(sealed);
-                    e.sendChatBody(b.array(), 2);
-                } catch (Exception ex) {
-                    android.util.Log.e("MessageCenter", "private send failed", ex);
-                }
-            }
-        }, "pm-send").start();
+        sendPrivateNow(e, m, der);
+        FileCache.changed();
         return null;
     }
 
-    private void onPrivate(ByteBuffer b, final int tag) {
+    private void sendPrivateNow(final RadioEngine e, final MessageLog.Entry m, final byte[] der) {
+        synchronized (lastTry) {
+            lastTry.put(m.id, System.currentTimeMillis());
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                byte[] body = privateBody(m, der);
+                if (body != null) e.sendChatBody(body, 2);
+            }
+        }, "pm-send").start();
+    }
+
+    /** The PRIVATE chat body for a private message sent from here (kind byte first), or null. */
+    public static byte[] privateBody(MessageLog.Entry m, byte[] der) {
+        try {
+            byte[] sealed = PrivateKeys.seal(der, trunc(m.body.getBytes(UTF8), 700));
+            byte[] c = trunc(m.creator.getBytes(UTF8), 32);
+            ByteBuffer b = ByteBuffer.allocate(1 + 8 + 8 + 1 + c.length + 8 + 2 + sealed.length);
+            b.put((byte) KIND_PRIVATE).putLong(m.id).putLong(Math.max(0, System.currentTimeMillis() - m.time)).put((byte) c.length).put(c)
+                    .putLong(PrivateKeys.fingerprint(der)).putShort((short) sealed.length).put(sealed);
+            return b.array();
+        } catch (Exception ex) {
+            android.util.Log.e("MessageCenter", "private seal failed", ex);
+            return null;
+        }
+    }
+
+    /** Team cache: a PRIVATE body (kind byte first) fetched from the store; time = when it was written. */
+    public void acceptPrivateCached(byte[] body, long time, int tag) {
+        try {
+            ByteBuffer b = ByteBuffer.wrap(body);
+            if ((b.get() & 0xff) != KIND_PRIVATE) return;
+            onPrivate(b, tag, time);
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void onPrivate(ByteBuffer b, final int tag, long fixedTime) {
         final long id = b.getLong();
-        final long time = System.currentTimeMillis() - Math.max(0, b.getLong());
+        long age = Math.max(0, b.getLong());
+        final long time = fixedTime > 0 ? fixedTime : System.currentTimeMillis() - age;
         final String creator = str(b, b.get() & 0xff);
-        long toFp = b.getLong();
-        final long fp = toFp;
+        final long fp = b.getLong();
         final byte[] sealed = new byte[b.getShort() & 0xffff];
         b.get(sealed);
-        if (log().find(id) != null) return; // second copy
+        MessageLog.Entry old = log().find(id);
+        if (old != null) { // a copy, or the sender trying again: it may not have had our receipt
+            if (!old.mine && old.proof != 0) sendReceipt(old.id, old.proof);
+            return;
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
                 java.security.KeyPair kp = PrivateKeys.get(ctx);
-                if (kp == null || fp != PrivateKeys.fingerprint(kp.getPublic().getEncoded())) return; // not for us
+                if (kp == null || fp != PrivateKeys.myFingerprint(ctx)) return; // not for us
                 byte[] plain = PrivateKeys.open(kp.getPrivate(), sealed);
                 if (plain == null) return;
                 final MessageLog.Entry m = new MessageLog.Entry();
                 m.id = id;
                 m.type = MessageLog.TYPE_TEXT;
-                m.time = time;
+                m.time = Math.min(time, System.currentTimeMillis());
                 m.creator = creator;
                 m.channelTag = tag;
                 m.body = new String(plain, UTF8);
                 m.privateTo = me();
+                m.proof = PrivateKeys.proof(id, plain);
                 main.post(new Runnable() {
                     @Override
                     public void run() {
                         if (log().put(m)) air.onNewMessage(m);
+                        sendReceipt(m.id, m.proof);
+                        FileCache.changed(); // the receipt goes into the team cache too
                     }
                 });
             }
         }, "pm-open").start();
+    }
+
+    // ---- delivery receipts (kind 10): count(1), then per item id(8) proof(8) ----
+
+    /** Tells the sender a private message or voice message arrived (on air now; the team cache carries it too). */
+    void sendReceipt(long id, long proof) {
+        RadioEngine e = air.engine();
+        if (e == null || RadioEngine.radioSilent || proof == 0) return;
+        long now = System.currentTimeMillis();
+        synchronized (receiptSent) {
+            Long t = receiptSent.get(id);
+            if (t != null && now - t < 20000) return;
+            receiptSent.put(id, now);
+        }
+        e.sendChatBody(ByteBuffer.allocate(2 + 16).put((byte) KIND_RECEIPT).put((byte) 1).putLong(id).putLong(proof).array(), 2);
+    }
+
+    private void onReceipt(ByteBuffer b) {
+        int n = b.get() & 0xff;
+        for (int i = 0; i < n && b.remaining() >= 16; i++) markDelivered(b.getLong(), b.getLong());
+    }
+
+    /** A receipt (on air or from the team cache): marks the private item Delivered when its proof matches. */
+    public boolean markDelivered(long id, long proof) {
+        MessageLog.Entry m = log().find(id);
+        if (m == null || !m.mine || m.privateTo.length() == 0 || m.delivered || m.proof == 0 || m.proof != proof) return false;
+        m.delivered = true;
+        log().update(m);
+        synchronized (lastTry) {
+            lastTry.remove(id);
+        }
+        return true;
+    }
+
+    /** Whether a callsign was heard on this channel in the last ms. */
+    private static boolean heardNow(RadioEngine e, String name, long ms) {
+        long now = System.currentTimeMillis();
+        for (RadioEngine.Station s : e.stations()) {
+            if (s.name.equalsIgnoreCase(name) && now - s.lastSeenMs < ms) return true;
+        }
+        return false;
+    }
+
+    /** Every 10 s: private items not yet delivered go again while their recipient is heard here. */
+    private void retryPrivate(RadioEngine e) {
+        long now = System.currentTimeMillis();
+        for (MessageLog.Entry m : log().undelivered(now - PRIVATE_KEEP_MS)) {
+            if (m.proof == 0 || !heardNow(e, m.privateTo, 15000)) continue; // older versions' messages had no receipts
+            long gap = m.type == MessageLog.TYPE_FILE ? 5 * 60000L : 60000L;
+            synchronized (lastTry) {
+                Long t = lastTry.get(m.id);
+                if (t != null && now - t < gap) continue;
+                lastTry.put(m.id, now);
+            }
+            byte[] der = keyOf(m.privateTo);
+            if (der == null) continue;
+            if (m.type == MessageLog.TYPE_TEXT) sendPrivateNow(e, m, der);
+            else if (m.type == MessageLog.TYPE_FILE) offerVoicemail(e, m.id, der);
+        }
+    }
+
+    // ---- private voice messages ----
+
+    /** Where a sealed voice message sent from here is kept until it is delivered (or 24 h). */
+    public static java.io.File voicemailFile(Context c, long id) {
+        java.io.File d = new java.io.File(c.getFilesDir(), "pvm");
+        d.mkdirs();
+        return new java.io.File(d, String.format(java.util.Locale.US, "%016x.ycp", id));
+    }
+
+    /**
+     * A voice message only `to` can play: the frames (IMA ADPCM, as on air) sealed for their key, sent as a file that
+     * only their phone fetches, and again while they are heard until their receipt comes back (and through the team
+     * cache if on). Returns null if sent, else why not.
+     */
+    public String sendVoicemail(final String to, final List<byte[]> frames) {
+        final RadioEngine e = air.engine();
+        if (e == null) return "Join a channel first";
+        if (RadioEngine.radioSilent) return "Radio silent: voice message not sent";
+        final byte[] der = keyOf(to);
+        if (der == null) return to + " has not shared a private-message key yet";
+        if (frames == null || frames.size() < 10) return "Too short: hold the button while you speak";
+        if (e.files() == null) return "File sharing is not running on this channel";
+        final long id = random.nextLong();
+        final byte[] token = new byte[16];
+        random.nextBytes(token);
+        final MessageLog.Entry m = new MessageLog.Entry();
+        m.id = id;
+        m.type = MessageLog.TYPE_FILE;
+        m.time = System.currentTimeMillis();
+        m.creator = me();
+        m.channelTag = e.channelTag();
+        m.mine = true;
+        m.privateTo = to;
+        m.mime = "audio/wav";
+        m.local = true; // never advertised in catch-up
+        m.proof = PrivateKeys.proof(id, token);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    byte[] c = trunc(m.creator.getBytes(UTF8), 32);
+                    int size = PVM_MAGIC.length + 8 + 16 + 1 + c.length + 2;
+                    for (byte[] f : frames) size += 2 + f.length;
+                    ByteBuffer b = ByteBuffer.allocate(size);
+                    b.put(PVM_MAGIC).putLong(id).put(token).put((byte) c.length).put(c).putShort((short) frames.size());
+                    for (byte[] f : frames) b.putShort((short) f.length).put(f);
+                    byte[] sealed = PrivateKeys.seal(der, b.array());
+                    java.io.FileOutputStream o = new java.io.FileOutputStream(voicemailFile(ctx, id));
+                    try {
+                        o.write(sealed);
+                    } finally {
+                        o.close();
+                    }
+                    java.io.File dir = org.communitycomms.app.RadioService.receivedDir(ctx);
+                    dir.mkdirs();
+                    java.io.File wav = new java.io.File(dir, String.format(java.util.Locale.US, "pvm-sent-%016x.wav", id));
+                    int seconds = org.communitycomms.app.VoiceRecorder.writeAdpcm(wav, frames);
+                    m.path = wav.getPath();
+                    m.body = "Private voice message to " + to + " (" + Math.max(1, seconds) + " s)";
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            log().put(m);
+                            FileCache.changed();
+                        }
+                    });
+                    synchronized (lastTry) {
+                        lastTry.put(id, System.currentTimeMillis());
+                    }
+                    offerVoicemail(e, id, der);
+                } catch (Exception ex) {
+                    android.util.Log.e("MessageCenter", "voice message failed", ex);
+                }
+            }
+        }, "pvm-send").start();
+        return null;
+    }
+
+    private void offerVoicemail(RadioEngine e, long id, byte[] der) {
+        java.io.File f = voicemailFile(ctx, id);
+        org.communitycomms.app.net.FileTransfer ft = e.files();
+        if (!f.isFile() || ft == null) return;
+        try {
+            ft.send(f, String.format(java.util.Locale.US, "%s%016x-%016x.ycp", PVM_PREFIX, id, PrivateKeys.fingerprint(der)), PVM_MIME);
+        } catch (java.io.IOException ex) {
+            android.util.Log.w("MessageCenter", "voice message offer failed", ex);
+        }
+    }
+
+    /** Only a private voice message's recipient fetches it (others never download it). */
+    private boolean voicemailWanted(String name) {
+        if (!name.startsWith(PVM_PREFIX)) return true;
+        try {
+            long fp = new java.math.BigInteger(name.substring(PVM_PREFIX.length() + 17, PVM_PREFIX.length() + 33), 16).longValue();
+            return fp == PrivateKeys.myFingerprint(ctx);
+        } catch (RuntimeException ex) {
+            return false;
+        }
+    }
+
+    /** A received file: a private voice message is opened here (true), never shown as a file. */
+    public boolean takePrivateFile(final org.communitycomms.app.net.FileTransfer.Incoming in, final int tag) {
+        if (in.result == null || !in.name.startsWith(PVM_PREFIX)) return false;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.io.File f = in.result;
+                    byte[] sealed = new byte[(int) Math.min(f.length(), 8 * 1024 * 1024)];
+                    java.io.DataInputStream is = new java.io.DataInputStream(new java.io.FileInputStream(f));
+                    try {
+                        is.readFully(sealed);
+                    } finally {
+                        is.close();
+                    }
+                    f.delete();
+                    openVoicemail(sealed, tag, 0);
+                } catch (Exception ex) {
+                    android.util.Log.w("MessageCenter", "voice message open failed", ex);
+                }
+            }
+        }, "pvm-open").start();
+        return true;
+    }
+
+    /** Opens a sealed voice message for this phone (call off the main thread). time 0 = now. True if it was ours. */
+    public boolean openVoicemail(byte[] sealed, int tag, long time) {
+        java.security.KeyPair kp = PrivateKeys.get(ctx);
+        if (kp == null) return false;
+        byte[] plain = PrivateKeys.open(kp.getPrivate(), sealed);
+        if (plain == null || plain.length < PVM_MAGIC.length + 27) return false;
+        ByteBuffer b = ByteBuffer.wrap(plain);
+        byte[] mg = new byte[PVM_MAGIC.length];
+        b.get(mg);
+        if (!java.util.Arrays.equals(mg, PVM_MAGIC)) return false;
+        final long id = b.getLong();
+        byte[] token = new byte[16];
+        b.get(token);
+        final String creator = str(b, b.get() & 0xff);
+        int n = b.getShort() & 0xffff;
+        List<byte[]> frames = new ArrayList<byte[]>();
+        for (int i = 0; i < n && b.remaining() >= 2; i++) {
+            byte[] f = new byte[b.getShort() & 0xffff];
+            b.get(f);
+            frames.add(f);
+        }
+        final long proof = PrivateKeys.proof(id, token);
+        MessageLog.Entry old = log().find(id);
+        if (old != null) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    sendReceipt(id, proof);
+                }
+            });
+            return true;
+        }
+        java.io.File dir = org.communitycomms.app.RadioService.receivedDir(ctx);
+        dir.mkdirs();
+        java.io.File wav = new java.io.File(dir, String.format(java.util.Locale.US, "pvm-%016x.wav", id));
+        int seconds = org.communitycomms.app.VoiceRecorder.writeAdpcm(wav, frames);
+        if (seconds < 0) return false;
+        final MessageLog.Entry m = new MessageLog.Entry();
+        m.id = id;
+        m.type = MessageLog.TYPE_FILE;
+        m.time = time > 0 ? Math.min(time, System.currentTimeMillis()) : System.currentTimeMillis() - seconds * 1000L;
+        m.creator = creator;
+        m.channelTag = tag;
+        m.privateTo = me();
+        m.body = "Private voice message from " + creator + " (" + Math.max(1, seconds) + " s)";
+        m.path = wav.getPath();
+        m.mime = "audio/wav";
+        m.local = true;
+        m.proof = proof;
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (log().put(m)) air.onNewMessage(m);
+                sendReceipt(id, proof);
+                FileCache.changed();
+            }
+        });
+        return true;
     }
 
     // ---- acknowledgement mode (range testing / debug) ----

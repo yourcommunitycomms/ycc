@@ -794,6 +794,15 @@ public final class Prefs {
         sp.edit().putBoolean("callEnabled", on).commit();
     }
 
+    /** During a private call, channel voice plays quietly (true) instead of being muted and saved to Chat (default). */
+    public boolean privateCallQuiet() {
+        return sp.getBoolean("privateCallQuiet", false);
+    }
+
+    public void setPrivateCallQuiet(boolean on) {
+        sp.edit().putBoolean("privateCallQuiet", on).commit();
+    }
+
     /** Radio silent: receive only, nothing is sent. Survives restarts so a silent phone stays silent. */
     public boolean radioSilent() {
         return sp.getBoolean("radioSilent", false);
@@ -870,6 +879,45 @@ public final class Prefs {
     }
 
     /** Catch-up sync: exchange "who sent what, when" every Z minutes, covering the last Y minutes. */
+    /** Team cache file on the LAN storage (msg/FileCache), on by default. */
+    public boolean teamCacheFile() {
+        return sp.getBoolean("teamCacheFile", true);
+    }
+
+    /** Team cache: "Ask team phones to upload my messages" (this phone says it does not upload its own). */
+    public boolean teamCacheAsk() {
+        return sp.getBoolean("teamCacheAsk", false);
+    }
+
+    public void setTeamCacheAsk(boolean on) {
+        sp.edit().putBoolean("teamCacheAsk", on).commit();
+    }
+
+    public void setTeamCacheFile(boolean on) {
+        sp.edit().putBoolean("teamCacheFile", on).commit();
+    }
+
+    /** Team cache: days kept in the file (positions at most 24 h). */
+    public static final int[] TEAM_CACHE_DAYS = {1, 2, 3, 7, 14, 30};
+
+    public int teamCacheDays() {
+        int d = sp.getInt("teamCacheDays", 7);
+        return d < 1 ? 1 : Math.min(30, d);
+    }
+
+    public void setTeamCacheDays(int d) {
+        sp.edit().putInt("teamCacheDays", d).commit();
+    }
+
+    /** What goes in the team cache: "msgs" (messages, reports, map points), "locs", "cot" (TAK markers and positions), "voice". */
+    public boolean teamCacheType(String t) {
+        return sp.getBoolean("teamCache_" + t, !"voice".equals(t));
+    }
+
+    public void setTeamCacheType(String t, boolean on) {
+        sp.edit().putBoolean("teamCache_" + t, on).commit();
+    }
+
     public boolean catchUp() {
         return sp.getBoolean("catchUp", true);
     }

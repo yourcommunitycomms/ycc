@@ -544,7 +544,7 @@ below are what follows it.
 |---|---|---|
 | 1 | VOICE | txId(4) + one IMA-ADPCM frame (section 4) |
 | 2 | VOICE_END | txId(4). Sent 3 times when the talker releases PTT |
-| 3 | PRESENCE | status(1: 0 available, 1 away, 2 stealth, 3 gone: a goodbye, sent twice when the phone exits or leaves the channel, so receivers drop the person at once; older phones ignore it and time them out) battery(1: 0-100 %, 255 unknown) checkin(1: time between presences when slower than normal: 0 = normal, 1-180 = tens of seconds, 181-210 = 31-60 minutes; older phones send none) flags(1, optional: bit0 burst voice, bit1 Mission mode, bit2 mains power anchor, bit3 an Echo Test station: never echo it, never answer it) missionLeft(2, only with bit1: whole minutes the Mission mode has left; receivers stay out of deep sleep while a mission phone heard in the last 10 minutes has time left); every 5 s while on a channel and at once when the status changes. Old phones sent nothing here: treat a missing status as unknown |
+| 3 | PRESENCE | status(1: 0 available, 1 away, 2 stealth, 3 gone: a goodbye, sent twice when the phone exits or leaves the channel, so receivers drop the person at once; older phones ignore it and time them out) battery(1: 0-100 %, 255 unknown) checkin(1: time between presences when slower than normal: 0 = normal, 1-180 = tens of seconds, 181-210 = 31-60 minutes; older phones send none) flags(1, optional: bit0 burst voice, bit1 Mission mode, bit2 mains power anchor, bit3 an Echo Test station: never echo it, never answer it; bit4 in the conference call, bit5 muted there; bit6 a team cache server (the YCC server's cache service): not a person, listed apart, sends no position or battery) missionLeft(2, only with bit1: whole minutes the Mission mode has left; receivers stay out of deep sleep while a mission phone heard in the last 10 minutes has time left); then, only with bit6: urlLen(1) url (the server's LAN storage address, e.g. http://mypi.local:8647/YCC, "" when unknown) loginNeeded(1: bit0 = the phones' LAN storage needs the login; the login itself is never sent); every 5 s while on a channel and at once when the status changes. Old phones sent nothing here: treat a missing status as unknown |
 | 4 | ACK | txId(4) targetSenderId(8) framesHeard(2) |
 | 20 | UP | report for leaders on a signed Public channel, not signed: R(33, compressed P-256) iv(16) AES-256-CTR(JSON) HMAC-SHA256[16]. Secret = x of k·Q; enc key SHA-256("enc"||secret), mac key SHA-256("mac"||secret). JSON k kind, id, c code, n name, t text, at, b, la, lo. Code = ID "-" base32(SHA-256("member|ID|"||d)[5]). Team keys starting YCCT1- use SHA-512(name||"|communitycomms/v1") instead of PBKDF2. |
 | 10 | CHAT | (text starting "[say] " is read aloud by receivers; "[task] " is a task; "[cal] " + JSON {id, t title, s start ms, d minutes, ad all day, n note, r remind, rm minutes before, v buzz, rev, del} is a team calendar entry (newest rev of an id from its first author wins; not shown in chat); "[up-ack:" confirms a report; a last line starting "[route] " is a shared route: ";"-separated m mode (0 car, 1 foot), n name, p start|points|destination as lat,lon, x closed roads lat,lon[,ms], and optional t route notes, k kind per point (0 via, 1 waypoint, 2 rest stop), wn / wo / wt / wm name, note, time, minutes per point ("|"-separated; text URL-encoded); unknown keys are ignored) | messages, reports, catch-up sync, private messages (section 6) |
@@ -557,11 +557,14 @@ below are what follows it.
 | 17 | VIDEO | live camera picture (small JPEG, 1–5 a second): streamId(4) frameNo(4) chunkIndex(1) chunkCount(1) then up to 1100 bytes of the JPEG. Shown only when every chunk of a frame arrived; no repair |
 | 18 | ADSB | shared aircraft: count(1), then per aircraft 25 bytes: ICAO hex(3) lat(4, 1e-5 deg) lon(4) altitude(2, ft/25; -32768 on the ground, 32767 unknown) track(2, deg or -1) speed(2, kt or -1) flight(8, ASCII, space padded). At most 40 per packet. Shown for 10 min |
 | 19 | AIS | shared ships: count(1), then per ship 29 bytes: MMSI(4) lat(4, 1e-5 deg) lon(4) speed(2, 0.1 kt or -1) course(2, 0.1 deg or -1) ITU ship type(1) name(12, ASCII, space padded). At most 35 per packet. Shown for 15 min |
+| 21 | PVOICE | private call voice (2026-12-08): callId(4) then a whole inner packet made with Packet.seal under the call key (ChannelCrypto of "YCCT1-" + 64 hex digits of the 32-byte key from the INVITE, chat kind 11), inner type VOICE, body txId(4) + ADPCM frame. Only the two phones in that call can open it; the inner packet's sender is the talker. No VOICE_END and no ACK: the call screens show the talk. Phones without type 21 ignore it |
 
 **LOCATION extensions:** after the label, newer phones append an **icon** byte (the map icon index
 others see them as, 255 = a plain dot) and a **flags** byte (bit 0 = a fake GPS position: show
 "NAME (Fake)"; bit 1 = relayed by a YCC phone, e.g. a TAK position sent on by a channel link). With
-bit 1 set a **hops** byte follows (2 = the sender, the relaying phone, then this network). Older phones
+bit 1 set a **hops** byte follows (2 = the sender, the relaying phone, then this network). Bit 2 (2026-12-08)
+says bit 3 is meaningful: bit 3 = the sender's phone uploads its own items to the team cache store; bit 2 set
+with bit 3 clear = it does not, so team phones upload its position (thinned to 50 m / 10 min). Older phones
 stop reading after the label, so all of these are optional.
 
 **Stations run under another name** (Echo Test, channel link relays) use their own sender id,
@@ -628,6 +631,8 @@ A station whose app restarts gets a new senderId; replace the old entry with the
 ```
  1 TEXT     id(8) ageMs(8) creatorLen(1) creator textLen(2) text(UTF-8, at most 1000 bytes)
  2 REPORT   id(8) ageMs(8) creatorLen(1) creator dataLen(2) zlib-deflate(report text)
+            TEXT, REPORT and ACK may end with one more byte (2026-12-08): bit 0 = the creator's phone uploads
+            its own items to the team cache store (0 = team phones upload it for it). Left out when unknown.
  3 DIGEST   flags(1, bit0 = "answer with what I lack"; bits 1-7 = answer from this far back in
             12-minute steps, 0 = your own window) count(1), then per entry:
             type(1) id(8) version(4) ageSec(4) creatorLen(1) creator labelLen(1) label(<=40 bytes)
@@ -643,6 +648,10 @@ A station whose app restarts gets a new senderId; replace the old entry with the
                       then count x { lat(4, deg x 1e6) lon(4) ageSec(4) newSegment(1) }  (<=60 per body)
             2 REQUEST "show me your path" (the receiver is asked before anything is sent)
             3 REPLY   code(1): 1 declined, 2 not tracking and did not start
+10 RECEIPT  count(1), then per item: id(8) proof(8)   (a private text or voice message arrived; 2026-12-08)
+11 PCALL    sub(1) callId(4), then by sub:   (private call; 2026-12-08)
+            1 INVITE   toFingerprint(8) sealedLen(2) sealed(call key, 32 bytes; as PRIVATE)
+            2 ANSWER, 3 DECLINE, 4 BUSY, 5 END, 6 PING   mac(8) = first 8 bytes of HMAC(call key, "YCCPC" sub callId)
 30 PROBE    ver(1)=1 probeSeq(4) sentAt(8, walker's clock ms) lat(8, double, NaN = no fix) lon(8)
             accuracy(4, float) interval(1, s) flags(1, bit0 = send me the node list, bit1 = fake GPS position)
             targetLen(1) target callsign  nodeLen(1) walker's mesh node name   (Mapping walk, sent once)
@@ -672,6 +681,19 @@ A station whose app restarts gets a new senderId; replace the old entry with the
   SHA-256(receiver key) mod 1,000,000. FORGET is acted on only by phones holding a login from that sender.
   QR form: "YCCNODE1:" + base64url( fromLen(1) from salt(16) sealed ), keys from PBKDF2-HMAC-SHA1(PIN of 6+
   characters, salt, 20,000) as for protected notes. Receivers never pass kinds 32-35 to the chat.
+- **Delivery receipts (kind 10):** proof = first 8 bytes of SHA-256("YCCR1" || id(8) || secret); secret = the
+  text's UTF-8 bytes (at most 700) for a private text, or the random 16-byte token inside a sealed voice message.
+  Only the recipient can work it out, so a receipt cannot be faked by others on the channel. Sent twice, at
+  most once per 20 s per item; the sender marks the item Delivered. Until then a private item is sent again
+  (texts every 60 s, voice messages every 5 min) while the recipient is heard, for up to 24 h.
+- **Private voice messages:** a FILE (section 9) named `PVM-<id 16 hex>-<recipient fingerprint 16 hex>.ycp`,
+  mime application/x-ycc-private; only the phone with that fingerprint fetches it. Content = PrivateKeys seal
+  of: "YPV1" id(8) token(16) creatorLen(1) creator count(2), then count x { len(2) ADPCM frame }.
+- **Private call (kind 11):** INVITE is sent twice, then every 3 s while it rings (the receiver rings for the
+  first copy and treats later copies as "still calling": no copy for 10 s stops the ring); the others are
+  sent 3 times over 1.5 s. An ANSWER that was lost is sent again when an INVITE copy arrives during the call.
+  Not answered in 30 s: the caller sends END. During the call each side sends one PING every 10 s (never treated as a repeat); a side ends after 35 s of lost contact: nothing at all from the other (no PING, voice or presence). Silence on the call does not end it. A PING for a call that has already ended there is answered with END, so a lost END cannot leave the other phone in the call.
+  Repeats (same sender, call id and sub) are ignored.
 - **Path tracking (kind 9):** sent only on a private channel (never Public). A phone that is not named in
   `to` (its callsign or "team callsign") drops the body. POINTS go when sharing starts (everything recorded,
   at most the last 2000 points), then live every 15 s at most (one point of overlap so the line joins), and
@@ -922,6 +944,38 @@ Admin QR code text: `YCCADMIN1|host:port|KEY`. Admin packets use the relay's own
 Conference voice is ordinary VOICE_TO with the target callsign `#CONF` (no callsign can be it, so older apps drop it). Phones in the call play it and never record, resend or catch it up. The call is announced with plain chat text: `Conference call started by NAME [conf:ID]`, `NAME joined the conference call [conf:ID]` and `Conference call ended [conf:ID]` (ID = 12 hex digits); the starter's end note ends it for everyone.
 Presence flags byte: bit 4 = in a conference call, bit 5 = muted in it. A join request is a private chat message containing `[conf-invite]`.
 
+### Team cache store and the team cache station (2026-12-08)
+
+**Team cache store** (built into the YCC server, server/teamcache.py; same login as the file store). Under the
+phones' storage address (`/YCC`) or the server root, where ch = the first 12 bytes of HMAC-SHA256(macKey,
+"team-cache-file") as 24 hex digits:
+- `POST teamcache/<ch>`, headers `X-YCC-Sender` (the phone: hex of the channel MAC of "team-cache-phone|" + a random
+  id the phone keeps) and `X-YCC-Keep-Days`. Body `YTC1` then records type(1) keyLen(1) key ver(4) time(8) len(4) data.
+  The server keeps one item per key, replaced only by a higher ver.
+- `GET teamcache/<ch>?after=<seq>` (or `since=<ms>` the first time) `&exclude=<sender>&types=1,3,5,11[&limit=]` ->
+  `YTC1` lastSeq(8) count(4) more(1) then items type(1) ver(4) time(8) len(4) data; gzip when asked. lastSeq below
+  `after` means the store was emptied (start again with since).
+- `PUT / GET / HEAD teamcache/<ch>/voice/<id as 16 hex>`: a clip, `YCCV1` + a packet sealed as in section 3 with type
+  0x41, a random sender id and seq 0, payload id(8) + the WAV (8 kHz 16-bit mono, at most 1 MB).
+Item data = a packet sealed as in section 3 with type 0x40, a random sender id and seq 0. Payload: rtype(1) time(8, ms)
+then `1` message: kind(1, 1 text 2 report) id(8) creatorLen(1) creator dataLen(2) data (report deflated), key `m`+id;
+`3` map point: the MARK upsert body of section 7 (msLeft counted from time; a deleted point = msLeft 0), key `p`+id,
+ver = point version; `5` voice clip: id(8) seconds(2) creatorLen(1) creator size(4), key `v`+id; `11` position:
+nameLen(1) name lat(8) lon(8) accuracy(4) w3wLen(1) w3w icon(1) (time = fix time), key `l` + the first 8 bytes of
+the channel MAC of "team-cache-name|" + the lower-case name, ver = fix time in seconds.
+Phones upload only their own items, each once (kept and retried while the server is unreachable); they catch up
+only on joining a channel, coming back to the app, the server coming back after a failure, or Sync now. Each phone
+chooses the types it uploads and takes in: messages (with reports and map points), locations, CoT (points whose note
+has a `[tak:` tag, positions whose name ends "(TAK)") and voice (off by default). The server prunes each channel by
+the longest cache time its phones send (1-30 days). The team cache station keeps per-channel cache time and types
+(msgs, locs, cot, voice; voice = keep or remove the phones' clips for that channel in the store).
+(The first versions, 0.1.490862 / 490883, kept a shared file `TeamCache/<ch>.yccc` instead; no longer used.)
+**Team cache station** (optional server service, server/cache/ycc_cache.py): a member that sends nothing but
+catch-up traffic and the admin's messages. It answers DIGEST asks with what the asker lacks (window = at least
+back to when that callsign was last heard before its return), sends a DIGEST without ask when a callsign is heard
+after 3+ minutes of silence, resends on REQUEST (TEXT/REPORT twice, original id and age), answers POI sync
+requests, and sends its own DIGEST ask on start and every 10 minutes. Positions of people not on air may be
+resent as relayed LOCATION packets (flags bit 1, hops 2) under a per-name sender id.
 
 ### Bugs found while building this, and what to watch out for
 

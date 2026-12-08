@@ -118,7 +118,9 @@ public final class Mixer {
         int bufBytes = Math.max(min, frameSamples * 2 * 4 * (stereo ? 2 : 1));
         // Voice-call stream so the platform echo canceller sees what we play while the mic is open.
         // The call path is mono on most phones, so stereo (one channel per ear) uses the media stream.
-        AudioTrack track = new AudioTrack(stereo ? AudioManager.STREAM_MUSIC : AudioLevels.voiceStream,
+        // Music-only Bluetooth headphones (AudioLevels.mediaRoute): the media stream, re-made when that changes.
+        int trackStream = AudioLevels.playStream(stereo);
+        AudioTrack track = new AudioTrack(trackStream,
                 sampleRate, chans, AudioFormat.ENCODING_PCM_16BIT, bufBytes, AudioTrack.MODE_STREAM);
         if (track.getState() != AudioTrack.STATE_INITIALIZED) {
             Log.e(TAG, "AudioTrack failed to initialise");
@@ -135,6 +137,20 @@ public final class Mixer {
                     while (resting && running) Thread.sleep(200);
                     track.play();
                     continue;
+                }
+                int want = AudioLevels.playStream(stereo);
+                if (want != trackStream) { // headphones came or went: same sound, other stream
+                    AudioTrack t2 = new AudioTrack(want, sampleRate, chans, AudioFormat.ENCODING_PCM_16BIT, bufBytes, AudioTrack.MODE_STREAM);
+                    if (t2.getState() == AudioTrack.STATE_INITIALIZED) {
+                        track.stop();
+                        track.release();
+                        track = t2;
+                        trackStream = want;
+                        track.play();
+                    } else {
+                        t2.release();
+                        trackStream = want; // keep the old track; don't retry every frame
+                    }
                 }
                 java.util.Arrays.fill(acc, 0);
                 long now = System.currentTimeMillis();

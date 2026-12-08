@@ -115,6 +115,9 @@ The **Erase** tab empties the store and puts the login back to the container's `
   then `docker compose up -d`.
 - No Docker: `YCC_ROOT=/path/to/files YCC_PASSWORD=... python3 ycc_dav.py 47490`.
 
+### Team message cache (optional)
+On the NOMAD host (not in the container): `curl -fsSL -u ycc http://localhost:8647/webadmin/cache-installer.sh -o ycc-cache-install.sh && sudo sh ycc-cache-install.sh` (it finds the container's store folder). Then add channels on the **Team cache** tab. See TEAM-CACHE.md.
+
 ## 2. Commander view on an Ubuntu desktop (Android emulator)
 
 There is no desktop build of the app, and no easy way to run an Android app on Linux without an

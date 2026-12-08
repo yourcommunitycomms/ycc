@@ -867,7 +867,7 @@ public final class TilePrefetch {
         }, "tile-stats").start();
     }
 
-    private static void editSecondary(final Activity a) {
+    public static void editSecondary(final Activity a) {
         float d = a.getResources().getDisplayMetrics().density;
         LanTiles cur = LanTiles.secondary(a);
         LinearLayout box = new LinearLayout(a);

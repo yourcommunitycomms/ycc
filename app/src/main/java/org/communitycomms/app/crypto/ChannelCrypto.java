@@ -47,6 +47,17 @@ public final class ChannelCrypto {
         channelTag = ((t[0] & 0xff) << 24) | ((t[1] & 0xff) << 16) | ((t[2] & 0xff) << 8) | (t[3] & 0xff);
     }
 
+    /**
+     * Name of this channel's team cache file on the LAN storage (TeamCache/NAME.yccc): 24 hex digits of
+     * HMAC-SHA256(macKey, "team-cache-file"). Reveals nothing about the channel name or keys.
+     */
+    public String cacheFileName() throws GeneralSecurityException {
+        byte[] t = hmac(macKey, "team-cache-file".getBytes(UTF8), 0, 15);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 12; i++) sb.append(String.format(java.util.Locale.US, "%02x", t[i] & 0xff));
+        return sb.toString();
+    }
+
     /** Encrypt in place: buf[off..off+len) is plaintext and becomes ciphertext. */
     public void ctr(byte[] iv16, byte[] buf, int off, int len) throws GeneralSecurityException {
         Cipher c = Cipher.getInstance("AES/CTR/NoPadding");

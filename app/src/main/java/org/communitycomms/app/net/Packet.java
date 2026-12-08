@@ -69,6 +69,12 @@ public final class Packet {
     public static final int TYPE_AIS = 19;
     /** A report sealed for leaders: the one thing a listen-key phone can send (ReportUp). */
     public static final int TYPE_UP = 20;
+    /**
+     * Private call voice (PrivateCall): callId(4) after the name, then a whole packet sealed with the call's own key
+     * (only the two phones in the call hold it): Packet.seal(callKey, TYPE_VOICE, sender, innerSeq, txId(4) + frame).
+     * Other phones and older apps drop it; never recorded, resent or cached. The VOICE_END that follows is the normal one.
+     */
+    public static final int TYPE_PVOICE = 21;
 
     public int type;
     public long sender;

@@ -233,7 +233,7 @@ public final class SetupQr {
         final String url = o.optString("url").trim();
         final boolean hasLan = url.startsWith("http://") || url.startsWith("https://");
         boolean any = hasLan;
-        for (String k : new String[]{"tunnel", "vps", "pub", "chA", "omg", "home", "menus", "features", "role", "group", "call", "anchored", "lead", "burst", "prof", "cloud", "update", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "data", "wtak", "walkiePin", "conf"}) {
+        for (String k : new String[]{"tunnel", "vps", "pub", "chA", "omg", "home", "menus", "features", "role", "group", "call", "anchored", "lead", "burst", "prof", "cloud", "update", "autoLoc", "obscure", "shareLocPub", "mapsOnline", "fakeGps", "data", "wtak", "walkiePin", "conf", "tc", "tcDays", "tcMsgs", "tcLocs", "tcCot", "tcVoice", "tcOthers", "tcAsk"}) {
             if (o.has(k) && o.optString(k).length() > 0) any = true;
         }
         if (!any) {
@@ -280,7 +280,13 @@ public final class SetupQr {
         if (o.has("burst")) sb.append("Voice: ").append(o.optInt("burst") == 1 ? "burst mode" : "live").append('\n');
         if (o.optString("prof").length() > 0) sb.append("Profile: ").append(o.optString("prof")).append('\n');
         if (o.optJSONObject("cloud") != null) sb.append("Cloud group: ").append(o.optJSONObject("cloud").optString("n")).append('\n');
-        if (o.optString("update").length() > 0) sb.append("Its own update address\n");
+        if (o.optString("update").length() > 0) sb.append("Update address: ").append(o.optString("update")).append('\n');
+        if (o.has("tc") || o.has("tcDays") || o.has("tcAsk")) {
+            sb.append("Team cache: ").append(o.has("tc") ? (o.optInt("tc") == 1 ? "on" : "off") : "as it was");
+            if (o.has("tcDays")) sb.append(", ").append(o.optInt("tcDays")).append(o.optInt("tcDays") == 1 ? " day" : " days");
+            if (o.optInt("tcAsk") == 1) sb.append(", asks team phones to upload for it");
+            sb.append('\n');
+        }
         if (o.has("autoLoc")) sb.append("Share location when asked: ").append(o.optInt("autoLoc") == 1 ? "automatically" : "ask each time").append('\n');
         if (o.has("obscure")) sb.append("Obscure position: ").append(o.optInt("obscure") == 0 ? "exact" : org.communitycomms.app.geo.Geo.range(o.optInt("obscure"))).append('\n');
         if (o.has("shareLocPub")) sb.append("Location on Public / cloud: ").append(o.optInt("shareLocPub") == 1 ? "on" : "off").append('\n');
@@ -440,9 +446,26 @@ public final class SetupQr {
         String mt = o.optString("mtRole"); // Mesh testing: this phone's job ("stationary" / "roaming")
         if (("stationary".equals(mt) || "roaming".equals(mt)) && MeshTest.app != null) MeshTest.sp().edit().putString("mt_role", mt).commit();
         DataControl.apply(a, o); // "data" preset and "dataLock" (after mapsOnline, so the preset wins)
+        applyTeamCache(p, o);
         String up = o.optString("update").trim(); // a personal APK's own update address
         if (up.startsWith("http://") || up.startsWith("https://")) {
             a.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).edit().putString("updateUrl", up).commit();
+        }
+    }
+
+    /** Team cache choices from the server's Phone setup page (site / personal APK, or a setup code). Older apps ignore them. */
+    static void applyTeamCache(Prefs p, JSONObject o) {
+        if (o.has("tc")) p.setTeamCacheFile(o.optInt("tc") == 1);
+        if (o.has("tcDays")) {
+            int want = o.optInt("tcDays", 7), d = Prefs.TEAM_CACHE_DAYS[0];
+            for (int n : Prefs.TEAM_CACHE_DAYS) if (n <= want) d = n; // the nearest offered step at or under it
+            p.setTeamCacheDays(d);
+        }
+        String[][] types = {{"tcMsgs", "msgs"}, {"tcLocs", "locs"}, {"tcCot", "cot"}, {"tcVoice", "voice"}, {"tcOthers", "others"}};
+        for (String[] t : types) if (o.has(t[0])) p.setTeamCacheType(t[1], o.optInt(t[0]) == 1);
+        if (o.has("tcAsk")) {
+            p.setTeamCacheAsk(o.optInt("tcAsk") == 1);
+            org.communitycomms.app.msg.FileCache.ownUploads = false;
         }
     }
 
@@ -525,7 +548,7 @@ public final class SetupQr {
                         applyTeam(a, o, p);
                         p.setSetupDone();
                         String what = describe(o);
-                        if (o.optString("url").length() > 0 && !o.has("pass")) {
+                        if (o.optString("url").length() > 0 && !o.has("pass") && o.optInt("open") != 1) {
                             what += "\n\nThe LAN storage password was not included: enter it in Settings > Data and backups > LAN storage.";
                         }
                         new AlertDialog.Builder(a).setTitle(done)

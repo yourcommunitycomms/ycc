@@ -125,10 +125,18 @@ public final class BtPtt {
         try {
             am.setBluetoothScoOn(false);
             am.stopBluetoothSco();
+            // On silent / vibrate the headset was what kept the radio audible: back to stealth first.
+            RadioService rs = RadioService.instance();
+            if (rs != null) rs.outputsChanged(true);
             // Back to the loudspeaker (as RadioService sets it) unless a wired headset is in.
             if (active) am.setSpeakerphoneOn(org.communitycomms.app.audio.AudioRoute.wantSpeaker(ctx, am, am.isWiredHeadsetOn()));
         } catch (RuntimeException ignored) {
         }
+    }
+
+    /** A Bluetooth headset with a call link is connected and will carry the radio (SCO on or starting). */
+    public boolean scoExpected() {
+        return active && new Prefs(ctx).btHeadset() && am != null && headsetConnected() && am.isBluetoothScoAvailableOffCall();
     }
 
     public boolean scoOn() {

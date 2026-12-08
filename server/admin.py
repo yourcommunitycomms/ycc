@@ -19,19 +19,21 @@ import zipfile
 from urllib.parse import parse_qs, quote, urlsplit
 
 import bridge_admin
+import cache_admin
 import provision
 import qr
 import setup
 import sync
 
-VERSION = "1.2"
+VERSION = "1.3"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DOCS = {"LICENSE": "LICENSE", "NOTICE": "NOTICE", "README.md": "README.md",
         "RECREATE-PROMPT.md": os.path.join("docs", "RECREATE-PROMPT.md"),
         "NOMAD-SETUP.md": os.path.join("docs", "NOMAD-SETUP.md"),
-        "ALL-FEATURES.txt": os.path.join("docs", "ALL-FEATURES.txt")}
+        "ALL-FEATURES.txt": os.path.join("docs", "ALL-FEATURES.txt"),
+        "TEAM-CACHE.md": os.path.join("docs", "TEAM-CACHE.md")}
 TABS = (("manage", "Manage"), ("files", "Files"), ("defaults", "Defaults"), ("setup", "Phone setup"),
-        ("sync", "Sync"), ("bridge", "Bridge"), ("updates", "Updates"), ("login", "Login"), ("docs", "Docs"), ("erase", "Erase"))
+        ("sync", "Sync"), ("bridge", "Bridge"), ("cache", "Team cache"), ("updates", "Updates"), ("login", "Login"), ("docs", "Docs"), ("erase", "Erase"))
 
 ROOT = None  # set by init()
 YCC = None
@@ -71,6 +73,7 @@ def init(root, user, password):
     sync.init(root)
     provision.init(root)
     bridge_admin.init(root)
+    cache_admin.init(root, APP_DIR)
     if os.path.isfile(LOGIN_FILE):  # a login changed on this page wins over the environment
         with open(LOGIN_FILE) as f:
             user, _, password = f.read().strip().partition(":")
@@ -91,6 +94,63 @@ def current_user():
 
 def current_password():
     return base64.b64decode(_auth[6:]).decode().partition(":")[2]
+
+
+# ---- login on/off ----
+# .ycc_open.json: {"portal": true = this page needs no login, "phones": true = the phones' store needs no login,
+# "until": unix time when both go back on (0 = stays off)}. With no file, YCC_PORTAL_LOGIN=off / YCC_PHONE_LOGIN=off
+# in the environment start them off. Map tiles and the APK never need the login either way.
+OPEN_AFTER = (("0", "Never"), ("3600", "After 1 hour"), ("14400", "After 4 hours"), ("86400", "After 24 hours"))
+
+
+def _open_file():
+    return os.path.join(ROOT, ".ycc_open.json")
+
+
+def _env_off(name):
+    return os.environ.get(name, "").strip().lower() in ("off", "0", "no", "false")
+
+
+def open_state():
+    try:
+        with open(_open_file()) as f:
+            s = json.load(f)
+        s = {"portal": bool(s.get("portal")), "phones": bool(s.get("phones")), "until": int(s.get("until") or 0)}
+    except (OSError, ValueError):
+        s = {"portal": _env_off("YCC_PORTAL_LOGIN"), "phones": _env_off("YCC_PHONE_LOGIN"), "until": 0}
+    if s["until"] and time.time() >= s["until"] and (s["portal"] or s["phones"]):
+        s = {"portal": False, "phones": False, "until": 0}  # the timer ran out: login back on
+        _save_open(s)
+    return s
+
+
+def _save_open(s):
+    tmp = _open_file() + ".part"
+    with open(tmp, "w") as f:
+        json.dump(s, f)
+    os.replace(tmp, _open_file())
+
+
+def portal_open():
+    return open_state()["portal"]
+
+
+def phones_open():
+    return open_state()["phones"]
+
+
+def _open_banner(out):
+    s = open_state()
+    if not (s["portal"] or s["phones"]):
+        return
+    what = " and ".join(w for w, on in (("this page", s["portal"]), ("the phones' storage", s["phones"])) if on)
+    until = (" It turns back on by itself at %s." % time.strftime("%H:%M on %d %b", time.localtime(s["until"]))
+             if s["until"] else "")
+    out.append("<details class=open><summary title='Login is off' aria-label='Login is off'>!</summary><div>"
+               "<b>Login is off for %s</b>: anyone on this network can %s.%s "
+               "<form method=post>%s<button>Turn login back on</button></form></div></details>"
+               % (what, "change this server" if s["portal"] else "read and write the stored files", until,
+                  _hidden(a="login_on", tab="login")))
 
 
 # ---- folder sizes ----
@@ -321,6 +381,16 @@ textarea{width:100%;font:13px/1.4 ui-monospace,monospace}input[type=number]{widt
 button{font:inherit;padding:5px 10px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
 button.d{background:transparent;color:var(--danger);border-color:var(--danger)}button.big{padding:8px 16px}
 .msg{border-left:4px solid var(--accent);padding:8px 12px;background:var(--card);margin:0 0 14px}
+.open{position:fixed;top:10px;right:12px;z-index:9;text-align:right}
+.open summary{list-style:none;cursor:pointer;display:inline-block;width:34px;height:34px;line-height:34px;text-align:center;
+ border-radius:50%;background:#c62828;color:#fff;font-weight:bold;font-size:22px}
+.open summary::-webkit-details-marker{display:none}
+.open div{background:#8b1a1a;color:#fff;padding:12px 14px;border-radius:8px;margin-top:6px;max-width:320px;text-align:left}
+.open form{margin-top:8px}
+.getapp{margin-left:auto;white-space:nowrap}details.getapp{position:relative}
+details.getapp summary{cursor:pointer;list-style:none;color:var(--accent)}details.getapp summary::-webkit-details-marker{display:none}
+details.getapp div{margin-top:8px;background:var(--card);border:1px solid var(--line);padding:10px;border-radius:8px;white-space:normal;text-align:center}details.getapp[open]{flex-basis:100%;text-align:right}
+form.b .row{margin:8px 0}form.b .row label.sel{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
 .warn{border-left:4px solid var(--danger);padding:8px 12px;margin:8px 0}
 .muted{color:var(--muted)}a{color:var(--accent)}code{font:13px ui-monospace,monospace}p{margin:6px 0 10px}li{margin:3px 0}
 """
@@ -346,8 +416,13 @@ def page(query="", message="", host=""):
     out = ["<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>",
            "<title>YCC Web Admin</title><style>", CSS, "</style></head><body><main>",
            "<h1>Your Community Comms: file store</h1>",
-           "<p class=sub>Signed in as %s (<a href='/webadmin/logout'>Log out</a>). Disk: %s free of %s. Server %s.</p>"
-           % (_e(current_user()), _size(du.free), _size(du.total), VERSION), "<nav>"]
+           "<p class=sub>%s Disk: %s free of %s. Server %s.</p>"
+           % ("No login needed (login is off)." if portal_open() else
+              "Signed in as %s (<a href='/webadmin/logout'>Log out</a>)." % _e(current_user()),
+              _size(du.free), _size(du.total), VERSION)]
+    _open_banner(out)
+    cache_admin.status_bar(out, _e, _hidden, _confirm, extra=_get_app(q["_host"]))
+    out.append("<nav>")
     for key, label in TABS:
         out.append("<a href='/webadmin?tab=%s'%s>%s</a>" % (key, " class=on" if key == tab else "", label))
     out.append("</nav>")
@@ -534,6 +609,22 @@ def _tab_setup(out, q):
     provision.tab(out, _e, _hidden, _confirm, _when, q["_host"], setup_url(q["_host"]), qr, q)
 
 
+def _get_app(host):
+    """The status bar's "Get the app": the site APK with its QR code when there is one, else the Phone setup page."""
+    d = provision.load()
+    if d.get("site", {}).get("on") and os.path.isfile(provision.site_path()):
+        url = (setup_url(host) or d.get("url") or "http://%s/YCC" % host).rstrip("/") + "/Updates/YCC-site.apk"
+        try:
+            code = qr.svg(url, scale=3)
+        except ValueError:
+            code = ""
+        return ("<details class=getapp><summary>&#128241; Get the app</summary><div><a href='/YCC/Updates/YCC-site.apk'>"
+                "<button type=button>Download the site APK</button></a><p class=muted>Or scan with a phone's camera:</p>"
+                "<p style='background:#fff;display:inline-block;padding:6px;border-radius:6px;margin:0'>%s</p></div></details>"
+                % code)
+    return "<a class=getapp href='/webadmin?tab=setup' title='Set up a site APK for this server'>&#128241; Get the app</a>"
+
+
 def setup_url(host=""):
     u = str(setup.load().get("url", "") or "").strip().rstrip("/")
     return u or ("http://%s/YCC" % host if host else "")
@@ -545,6 +636,10 @@ def _tab_sync(out, q):
 
 def _tab_bridge(out, q):
     bridge_admin.tab(out, q, _e, _hidden, _confirm, _when, "http://%s/YCC" % q["_host"])
+
+
+def _tab_cache(out, q):
+    cache_admin.tab(out, q, _e, _hidden, _confirm, q["_host"], current_user())
 
 
 def _tab_updates(out, q):
@@ -580,6 +675,19 @@ def _tab_login(out, q):
                "Again <input type=password name=password2 required minlength=3> <button>Change</button></form></div>"
                % (_confirm("Change the login? Phones keep the old one until you update them."),
                   _hidden(a="login", tab="login"), _e(current_user())))
+    s = open_state()
+    opts = "".join("<option value=%s>%s</option>" % (v, t) for v, t in OPEN_AFTER)
+    out.append("<div class=card><h2>Ask for the login?</h2><p class=muted>Turn the login off while testing, or for a team "
+               "that does not want a second password. While it is off, anyone who can reach this server on the network can "
+               "use what is unticked, and a red ! shows at the top right of every page: tap it to turn the login back on "
+               "(no password needed). The team cache items are encrypted with the channel code either way. Map tiles and the APK never "
+               "need the login.</p><form class=b method=post%s>%s"
+               "<div class=row><label><input type=checkbox name=portal%s> This web page needs the login</label></div>"
+               "<div class=row><label><input type=checkbox name=phones%s> The phones' LAN storage and team cache need the login</label></div>"
+               "<div class=row><label class=sel>When turned off, turn it back on: <select name=after>%s</select></label></div>"
+               "<div class=row><button>Save</button></div></form></div>"
+               % (_confirm("Save the login settings?"), _hidden(a="login_req", tab="login"),
+                  "" if s["portal"] else " checked", "" if s["phones"] else " checked", opts))
 
 
 def _tab_docs(out, q):
@@ -858,6 +966,8 @@ def act(form, files):
         return sync.act(form)
     if a.startswith("bridge_"):
         return bridge_admin.act(form)
+    if a.startswith("cache_"):
+        return cache_admin.act(form)
 
     if a == "login":
         user = form.get("user", "").strip()
@@ -871,6 +981,19 @@ def act(form, files):
         os.replace(tmp, LOGIN_FILE)
         _auth = _encode(user, pw)
         return "Login changed. Your browser will ask for it again; update each phone's LAN storage password."
+
+    if a == "login_on":
+        _save_open({"portal": False, "phones": False, "until": 0})
+        return "Login is back on. Your browser will ask for it on the next page."
+
+    if a == "login_req":
+        portal, phones = "portal" not in form, "phones" not in form
+        after = int(form.get("after", "0")) if form.get("after", "0") in dict(OPEN_AFTER) else 0
+        _save_open({"portal": portal, "phones": phones, "until": int(time.time()) + after if after and (portal or phones) else 0})
+        if not (portal or phones):
+            return "Saved: the login is needed for everything."
+        return "Saved: no login for %s%s." % (" and ".join(w for w, on in (("this page", portal), ("the phones' storage", phones)) if on),
+                                             ", until %s" % time.strftime("%H:%M", time.localtime(time.time() + after)) if after else "")
 
     if a == "erase":
         if form.get("confirm", "").strip() != "ERASE":
@@ -890,6 +1013,7 @@ def act(form, files):
         setup.erase()
         sync.erase()
         bridge_admin.erase()
+        cache_admin.erase()
         forget_stats()
         return ("Erased. The store is empty%s, and the login is back to the container's YCC_USER / YCC_PASSWORD."
                 % (" apart from the map tiles" if keep else ""))

@@ -170,9 +170,11 @@ public final class WalkieActivity extends Activity {
         applyCollapsed();
         setContentView(root);
         confBar = ConferenceBar.attach(this, 70); // under the title bar
+        privBar = PrivateCallBar.attach(this, 70);
     }
 
     private ConferenceBar confBar;
+    private PrivateCallBar privBar;
 
     private View controlsBox, compactBox;
     private TextView collapse, miniStatus, miniChat;
@@ -1119,6 +1121,8 @@ public final class WalkieActivity extends Activity {
         if (Conference.inCall) return Conference.muted ? "Conference call: muted (tap the top of the button to talk)"
                 : "Conference call: live, your microphone is open";
         if (s == null || (s.engine() == null && s.compat() == null)) return "Joining the channel…";
+        if (PrivateCall.state == PrivateCall.ACTIVE) return transmitting() ? "Talking privately to " + PrivateCall.peer
+                : "Private call with " + PrivateCall.peer + ": only you two hear it";
         if (transmitting()) return org.communitycomms.app.audio.BurstVoice.recording() ? "Recording… let go to send" : "Talking…";
         long now = System.currentTimeMillis();
         List<String> talking = new ArrayList<String>();
@@ -1206,6 +1210,7 @@ public final class WalkieActivity extends Activity {
             if (ticks % 7 == 0) renderMap();
             if (ticks % 3 == 1) {
                 confBar.refresh();
+                privBar.refresh();
                 ptt.invalidate(); // split / Mute / Leave follow the call
                 miniPtt.invalidate();
             }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A team cache server: three stacked server boxes with status lights. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#90CAF9"
+        android:pathData="M4,3h16a1,1 0,0 1,1 1v4a1,1 0,0 1,-1 1H4a1,1 0,0 1,-1 -1V4a1,1 0,0 1,1 -1zM4,10h16a1,1 0,0 1,1 1v3a1,1 0,0 1,-1 1H4a1,1 0,0 1,-1 -1v-3a1,1 0,0 1,1 -1zM4,16h16a1,1 0,0 1,1 1v3a1,1 0,0 1,-1 1H4a1,1 0,0 1,-1 -1v-3a1,1 0,0 1,1 -1z" />
+    <path
+        android:fillColor="#0F1F16"
+        android:pathData="M6,5h2v2H6zM6,11.5h2v2H6zM6,17.5h2v2H6zM10,5.5h8v1h-8zM10,12h8v1h-8zM10,18h8v1h-8z" />
+</vector>

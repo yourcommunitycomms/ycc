@@ -92,6 +92,12 @@ final class ServerStatus {
             boolean ok = code >= 200 && code < 400;
             ms(it, t0, ok, ok ? (l.hasPassword() || l.user().length() > 0 ? "login accepted" : "") : code == 401 || code == 403
                     ? "Login failed (" + code + ")" : code < 0 ? "No answer" + (err[0].length() > 0 ? " (" + err[0] + ")" : "") : "Answered " + code);
+            Prefs p = new Prefs(a);
+            if (i == 1 && p.teamCacheFile()) {
+                it.detail += "\nTeam cache: " + (p.teamCacheAsk() ? "on, asking team phones to upload for this phone"
+                        : org.communitycomms.app.msg.FileCache.ownUploads ? "on, this phone uploads its own items"
+                        : "on, not uploading yet (team phones upload for it)");
+            }
         } else {
             Tunnel.Client live = i == 3 ? Tunnel.cloud : i == 4 ? Tunnel.vps : Tunnel.client;
             boolean linkUp = live != null && live.connected();
@@ -194,19 +200,27 @@ final class ServerStatus {
         final LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding((int) (16 * d), (int) (8 * d), (int) (16 * d), (int) (8 * d));
+        TextView hint = new TextView(a);
+        hint.setText("Tap a row to open its settings.");
+        hint.setTextSize(13);
+        hint.setTextColor(0xff99aabb);
+        box.addView(hint);
         final LinearLayout rows = new LinearLayout(a);
         rows.setOrientation(LinearLayout.VERTICAL);
         box.addView(rows);
+        final LinearLayout netRow = new LinearLayout(a);
+        netRow.setOrientation(LinearLayout.VERTICAL);
+        box.addView(netRow);
         TextView h = new TextView(a);
-        h.setText("This phone on the network");
+        h.setText("This phone on the network  \u203a");
         h.setTextSize(13);
         h.setTextColor(0xff99aabb);
         h.setPadding(0, (int) (14 * d), 0, (int) (2 * d));
-        box.addView(h);
+        netRow.addView(h);
         final TextView lan = new TextView(a);
         lan.setTextSize(14);
         lan.setTextColor(0xffe8f5e9);
-        box.addView(lan);
+        netRow.addView(lan);
         ScrollView sv = new ScrollView(a);
         sv.addView(box);
         final AlertDialog dlg = new AlertDialog.Builder(a).setTitle("Server status")
@@ -216,7 +230,7 @@ final class ServerStatus {
         final Runnable run = new Runnable() {
             @Override
             public void run() {
-                runChecks(a, rows, lan, d);
+                runChecks(a, dlg, rows, lan, d);
             }
         };
         dlg.setOnShowListener(new android.content.DialogInterface.OnShowListener() {
@@ -232,21 +246,95 @@ final class ServerStatus {
                 run.run();
             }
         });
+        tappable(a, netRow, new Runnable() {
+            @Override
+            public void run() {
+                leaving = true;
+                dlg.dismiss();
+                SettingsActivity.open(a, "network");
+            }
+        });
         dlg.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
             @Override
             public void onDismiss(android.content.DialogInterface di) {
-                if (closed != null) closed.run();
+                if (closed != null && !leaving) closed.run(); // not when a row opened its settings
+                leaving = false;
             }
         });
         dlg.show();
         TvFocus.watch(dlg.getWindow());
     }
 
-    private static void runChecks(final Activity a, final LinearLayout rows, final TextView lan, final float d) {
+    /** A row that opens something: focusable for a TV remote / D-pad, with the usual touch highlight. */
+    private static void tappable(Activity a, View r, final Runnable go) {
+        r.setClickable(true);
+        r.setFocusable(true);
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (a.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) r.setBackgroundResource(tv.resourceId);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                go.run();
+            }
+        });
+    }
+
+    /** What a tap on row i opens (the Server status window closes first). */
+    private static boolean leaving;
+
+    private static void open(final Activity a, final AlertDialog dlg, final Item it) {
+        leaving = true;
+        dlg.dismiss();
+        if (it.name.startsWith("Update")) {
+            UpdateFromUrl.edit(a, false);
+        } else if (it.name.startsWith("LAN storage")) {
+            final String portal = portal(it.address);
+            if (portal == null) {
+                LanStorageDialog.show(a, null);
+                return;
+            }
+            new AlertDialog.Builder(a).setTitle("LAN storage")
+                    .setItems(new String[]{"LAN storage settings (and Team cache)", "Open the server's web portal (" + portal + ")"},
+                            new android.content.DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(android.content.DialogInterface di, int w) {
+                                    if (w == 0) LanStorageDialog.show(a, null);
+                                    else {
+                                        try {
+                                            a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(portal)));
+                                        } catch (Exception e) {
+                                            android.widget.Toast.makeText(a, "No web browser on this phone. Open " + portal, android.widget.Toast.LENGTH_LONG).show();
+                                        }
+                                    }
+                                }
+                            }).setNegativeButton("Cancel", null).show();
+        } else if (it.name.startsWith("Secondary")) {
+            org.communitycomms.app.geo.TilePrefetch.editSecondary(a);
+        } else if (it.name.startsWith("Cloud group")) {
+            a.startActivity(new android.content.Intent(a, CloudGroupActivity.class));
+        } else if (it.name.startsWith("Internet relay")) {
+            TunnelSetup.vps(a, null);
+        } else if (it.name.startsWith("Tunnel")) {
+            TunnelSetup.client(a, null);
+        }
+    }
+
+    /** The YCC server's web portal for a LAN storage address (http://host:port/YCC -> http://host:port/webadmin). */
+    static String portal(String base) {
+        if (base == null || base.length() == 0) return null;
+        try {
+            java.net.URL u = new java.net.URL(noUser(base));
+            return u.getProtocol() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "") + "/webadmin";
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void runChecks(final Activity a, final AlertDialog dlg, final LinearLayout rows, final TextView lan, final float d) {
         final java.util.List<Item> list = items(a);
         final java.util.List<TextView[]> views = new java.util.ArrayList<TextView[]>();
         rows.removeAllViews();
-        for (Item it : list) {
+        for (final Item it : list) {
             LinearLayout r = new LinearLayout(a);
             r.setBaselineAligned(false); // a multi-line text beside the dot must not be cut off at the bottom
             r.setPadding(0, (int) (6 * d), 0, (int) (6 * d));
@@ -261,6 +349,12 @@ final class ServerStatus {
             r.addView(dot);
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             rows.addView(r);
+            tappable(a, r, new Runnable() {
+                @Override
+                public void run() {
+                    open(a, dlg, it);
+                }
+            });
             views.add(new TextView[]{dot, t});
             paint(it, dot, t, it.address.length() > 0 ? "Checking…" : "Not set");
         }
@@ -290,6 +384,6 @@ final class ServerStatus {
 
     private static void paint(Item it, TextView dot, TextView t, String detail) {
         dot.setTextColor(it.state == GREEN ? 0xff43a047 : it.state == RED ? 0xffe53935 : 0xff9e9e9e);
-        t.setText(it.name + "\n" + (it.address.length() > 0 ? it.address + "\n" : "") + detail);
+        t.setText(it.name + "  \u203a\n" + (it.address.length() > 0 ? it.address + "\n" : "") + detail);
     }
 }

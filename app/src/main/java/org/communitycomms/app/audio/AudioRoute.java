@@ -68,6 +68,52 @@ public final class AudioRoute {
         return !wiredIn && !am.isBluetoothScoOn();
     }
 
+    /**
+     * Radio audio would go only to the person's own ears right now: wired / USB headphones, or a
+     * Bluetooth headset that is actually carrying the radio, and "Loudspeaker always" is not chosen.
+     * Then silent / vibrate does not mean "keep quiet" for the radio. This follows where the sound
+     * really goes, not just what is connected: Bluetooth headphones whose call link (SCO) is not up
+     * would leave the radio on the loudspeaker, so they do not count.
+     *
+     * @param media the radio plays on the media stream (stereo pan, a TV), which Bluetooth audio (A2DP) carries
+     */
+    @SuppressWarnings("deprecation")
+    public static boolean privateOut(Context c, AudioManager am, boolean media) {
+        if (am == null || out(c) == OUT_SPEAKER) return false;
+        if (am.isWiredHeadsetOn()) return true; // wired headset or headphones (and USB headsets on newer Android)
+        if (am.isBluetoothScoOn()) return true; // the radio is on the Bluetooth headset's call link
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioDeviceInfo cd = am.getCommunicationDevice();
+            if (cd != null && isEars(cd.getType())) return true;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == 4 || t == 22) return true; // wired headphones, USB headset (older isWiredHeadsetOn misses some)
+            }
+        }
+        return media && musicHeadphones(am); // voice on the media stream goes to Bluetooth audio
+    }
+
+    /** Bluetooth headphones that play media are connected (A2DP, BLE audio headset, hearing aid). */
+    @SuppressWarnings("deprecation")
+    public static boolean musicHeadphones(AudioManager am) {
+        if (am == null) return false;
+        if (Build.VERSION.SDK_INT >= 23) {
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == 8 || t == 26 || t == 23) return true;
+            }
+            return false;
+        }
+        return am.isBluetoothA2dpOn();
+    }
+
+    /** Wired headset 3, headphones 4, Bluetooth SCO 7, A2DP 8, USB headset 22, hearing aid 23, BLE headset 26 (not BLE speaker 27). */
+    private static boolean isEars(int t) {
+        return t == 3 || t == 4 || t == 7 || t == 8 || t == 22 || t == 23 || t == 26;
+    }
+
     @SuppressWarnings("deprecation")
     public static String describeOut(Context c, AudioManager am) {
         if (am.isBluetoothScoOn()) return "Bluetooth headset";

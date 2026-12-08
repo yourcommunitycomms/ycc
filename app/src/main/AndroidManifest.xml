@@ -200,6 +200,13 @@
             android:launchMode="singleTop"
             android:showWhenLocked="true"
             android:turnScreenOn="true" />
+        <activity
+            android:name=".PrivateCallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
         <activity android:name=".PermissionsActivity" android:exported="false" />
         <activity
             android:name=".SettingsActivity"

@@ -383,12 +383,19 @@ public final class RadioService extends Service implements RadioEngine.Listener 
 
     private void checkStatus() {
         if (System.currentTimeMillis() < wakeUntil) return; // a Call is ringing through: volumes are put back after
+        updateMediaRoute(); // in case a headphone change was missed (or a call link never came up)
         Prefs pr = new Prefs(this);
         volumeZero = engine != null && volumeAtLowest();
         int want = RadioEngine.cwMode || pr.status() == RadioEngine.STATUS_STEALTH || (volumeZero && pr.autoStealth())
                 ? RadioEngine.STATUS_STEALTH : pr.status();
         if (want == curStatus) {
             pendingStatus = -1;
+            return;
+        }
+        // Going quiet because of silent / vibrate (e.g. headphones just came out): at once, never a moment on the loudspeaker.
+        if (want == RadioEngine.STATUS_STEALTH && ringerQuiet()) {
+            pendingStatus = -1;
+            applyStatus(want);
             return;
         }
         // A volume change must hold for a few seconds, so stepping through zero does not flip the status.
@@ -449,8 +456,9 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                 en.creator = from;
                 en.channelTag = e.channelTag();
                 final boolean missed = curStatus != RadioEngine.STATUS_AVAILABLE;
-                en.body = "Voice on " + letter + " from " + from + " (" + Math.max(1, seconds) + " s)" + (!missed ? ""
-                        : " while you were " + (curStatus == RadioEngine.STATUS_STEALTH ? "in stealth" : "away"));
+                boolean inCall = RadioEngine.privLink != null && !RadioEngine.privQuiet;
+                en.body = "Voice on " + letter + " from " + from + " (" + Math.max(1, seconds) + " s)" + (inCall ? " during your private call"
+                        : !missed ? "" : " while you were " + (curStatus == RadioEngine.STATUS_STEALTH ? "in stealth" : "away"));
                 en.path = f.getPath();
                 en.mime = "audio/wav";
                 en.local = true;
@@ -458,6 +466,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                     @Override
                     public void run() {
                         org.communitycomms.app.msg.MessageLog.get(RadioService.this).put(en);
+                        org.communitycomms.app.msg.FileCache.changed();
                         if (missed) notifyMessage(en); // heard live when Available: just logged
                     }
                 });
@@ -530,6 +539,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                     @Override
                     public void run() {
                         org.communitycomms.app.msg.MessageLog.get(RadioService.this).put(en);
+                        org.communitycomms.app.msg.FileCache.changed();
                     }
                 });
             }
@@ -572,15 +582,103 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         org.communitycomms.app.msg.MessageLog.get(this).put(m);
     }
 
+    private boolean ringerQuiet() {
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        return am != null && !org.communitycomms.app.audio.AudioLevels.tv && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL;
+    }
+
+    /**
+     * Headphones or a Bluetooth headset came or went: re-check stealth straight away (and again as the
+     * route settles), so pulling them out on silent / vibrate mutes the radio before it can reach the
+     * loudspeaker, and plugging them in brings the voice back.
+     */
+    public void outputsChanged(boolean leaving) {
+        if (leaving && ringerQuiet() && new Prefs(this).autoStealth()) {
+            org.communitycomms.app.audio.AudioLevels.muted = true; // first, before any re-route
+            // "Becoming noisy" comes just before the headphones are really gone: stay muted while that settles
+            holdMuteUntil = System.currentTimeMillis() + 2000;
+        }
+        main.removeCallbacks(recheckQuiet);
+        main.post(recheckQuiet);
+        main.postDelayed(recheckQuiet, 400);
+        main.postDelayed(recheckQuiet, 1500);
+        main.postDelayed(recheckQuiet, 2200);
+    }
+
+    private long holdMuteUntil;
+
+    private final Runnable recheckQuiet = new Runnable() {
+        @Override
+        public void run() {
+            if (System.currentTimeMillis() < wakeUntil) return;
+            updateMediaRoute(); // music-only Bluetooth headphones came or went
+            volumeZero = engine != null && volumeAtLowest();
+            Prefs pr = new Prefs(RadioService.this);
+            int want = RadioEngine.cwMode || pr.status() == RadioEngine.STATUS_STEALTH || (volumeZero && pr.autoStealth())
+                    ? RadioEngine.STATUS_STEALTH : pr.status();
+            if (want == RadioEngine.STATUS_STEALTH || ringerQuiet()) {
+                // into stealth at once; out of stealth (headphones in) too, since silent is not "stepping through 0"
+                pendingStatus = -1;
+                if (want != curStatus) applyStatus(want);
+            }
+            // muted set early above but stealth no longer wanted (e.g. a wired headset still in): undo
+            org.communitycomms.app.audio.AudioLevels.muted = curStatus == RadioEngine.STATUS_STEALTH
+                    || System.currentTimeMillis() < holdMuteUntil;
+        }
+    };
+
+    private Object deviceWatch;
+    private final android.content.BroadcastReceiver noisyWatch = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            outputsChanged(true); // sent just before Android moves sound from headphones to the loudspeaker
+        }
+    };
+
+    private void watchOutputs(boolean on) {
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        if (on) {
+            registerReceiver(noisyWatch, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.media.AudioDeviceCallback cb = new android.media.AudioDeviceCallback() {
+                    @Override
+                    public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) {
+                        outputsChanged(false);
+                    }
+
+                    @Override
+                    public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed) {
+                        outputsChanged(true);
+                    }
+                };
+                am.registerAudioDeviceCallback(cb, main);
+                deviceWatch = cb;
+            }
+        } else {
+            try {
+                unregisterReceiver(noisyWatch);
+            } catch (RuntimeException ignored) {
+            }
+            if (Build.VERSION.SDK_INT >= 23 && deviceWatch != null) {
+                am.unregisterAudioDeviceCallback((android.media.AudioDeviceCallback) deviceWatch);
+                deviceWatch = null;
+            }
+        }
+    }
+
     /** True when the stream the radio plays on is at its lowest step (the in-call stream cannot reach 0). */
     private boolean volumeAtLowest() {
         AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (am == null) return false;
         // A phone switched to silent or vibrate counts as "all the way down" too.
         // (A TV has no ringer: some report silent all the time, which must not mute the radio.)
-        if (!org.communitycomms.app.audio.AudioLevels.tv && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return true;
+        // With headphones / a headset / Bluetooth audio connected the radio is heard by this person only,
+        // so silent / vibrate alone does not make it stealth: only the radio volume itself counts then.
+        if (!org.communitycomms.app.audio.AudioLevels.tv && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL
+                && !org.communitycomms.app.audio.AudioRoute.privateOut(this, am, mainPan != 0 || org.communitycomms.app.audio.AudioLevels.tv || org.communitycomms.app.audio.AudioLevels.mediaRoute)) return true;
         if (Build.VERSION.SDK_INT >= 21 && am.isVolumeFixed()) return false; // a TV whose volume is set on the TV itself
-        int stream = mainPan != 0 ? AudioManager.STREAM_MUSIC : org.communitycomms.app.audio.AudioLevels.voiceStream;
+        int stream = org.communitycomms.app.audio.AudioLevels.playStream(mainPan != 0);
         int min = Build.VERSION.SDK_INT >= 28 ? am.getStreamMinVolume(stream) : stream == AudioManager.STREAM_VOICE_CALL ? 1 : 0;
         try {
             return am.getStreamVolume(stream) <= min;
@@ -1057,6 +1155,9 @@ public final class RadioService extends Service implements RadioEngine.Listener 
     private String lastCallFrom = "", lastCallWhere = "";
 
     private Intent callScreen(String from, String where) {
+        if (PrivateCall.state == PrivateCall.RINGING && from != null && from.equals(PrivateCall.peer)) { // Answer / Decline
+            return new Intent(this, PrivateCallActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        }
         return new Intent(this, CallAlertActivity.class).putExtra(CallAlertActivity.EXTRA_FROM, from)
                 .putExtra(CallAlertActivity.EXTRA_WHERE, where)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -1072,6 +1173,62 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         } catch (RuntimeException e) {
             Log.w(TAG, "call screen", e);
         }
+    }
+
+    // ---- private call (PrivateCall) ----
+
+    /** A private call is ringing here: ring and show Answer / Decline (stealth: a buzz and a note only). */
+    void ringPrivate(final String from) {
+        final Prefs pr = new Prefs(this);
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                String text = "PRIVATE CALL from " + from;
+                if (curStatus == RadioEngine.STATUS_STEALTH) {
+                    if (volumeZero && pr.status() != RadioEngine.STATUS_STEALTH && pr.callWakesVolume()) {
+                        raiseVolumes();
+                    } else {
+                        if (pr.stealthVibrate()) buzz(true);
+                        notifyCall(text + " (stealth: not rung)");
+                        return;
+                    }
+                }
+                org.communitycomms.app.audio.CallRinger.ring(RadioService.this);
+                showCallScreen(from, "");
+                notifyCall(text);
+            }
+        });
+    }
+
+    /** The ring for a private call stops (answered, declined, or the caller gave up). */
+    void stopPrivateRing() {
+        org.communitycomms.app.audio.CallRinger.stopNow(this);
+        ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(NOTIF_CALL);
+    }
+
+    /**
+     * A private call started or ended. While it is on, channel voice is muted and saved to Chat (or, with the setting,
+     * played quietly); afterwards the status's own saving comes back.
+     */
+    void privateCallChanged(final boolean on) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                RadioEngine.privQuiet = new Prefs(RadioService.this).privateCallQuiet();
+                RadioEngine e = engine;
+                if (e != null) {
+                    if (on && !RadioEngine.privQuiet) e.setRecorder(awayRecorder(e));
+                    else if (!on) applyStatus(curStatus);
+                }
+                Ui u = ui;
+                if (u != null) u.onRosterChanged();
+            }
+        });
+    }
+
+    /** A note in Chat, this phone only (private call started, ended, missed). */
+    void logNote(String creator, String text) {
+        logLocal(creator, text, tagNow());
     }
 
     /** Acknowledge on the call screen: the caller (and the channel) see it was heard. */
@@ -1225,6 +1382,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                 + "  (" + org.communitycomms.app.geo.Geo.latLon(p.lat, p.lon) + ")";
         m.removed = p.expired(System.currentTimeMillis());
         org.communitycomms.app.msg.MessageLog.get(this).put(m);
+        org.communitycomms.app.msg.FileCache.changed();
         announcePoi(p, wasNew);
         Runnable r = poiUi;
         if (r != null) main.post(r);
@@ -1324,6 +1482,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
             if (engine == null) return;
             messages.sendDue();
             if (++keyTicks % 6 == 0) messages.sendKey(); // private-message key, once a minute
+            org.communitycomms.app.msg.FileCache.tick(RadioService.this); // team cache file on the LAN storage
             Prefs pr = new Prefs(RadioService.this);
             long now = System.currentTimeMillis();
             if (pr.catchUp() && pr.channelCatchUp(pr.activeSlot()) && now - lastDigestAt >= pr.catchUpEveryMin() * 60000L) {
@@ -1339,6 +1498,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
      */
     public int catchUpAfterAway(long awayMs) {
         Prefs pr = new Prefs(this);
+        org.communitycomms.app.msg.FileCache.soon();
         if (engine == null || messages == null || RadioEngine.radioSilent || !pr.catchUp()) return 0;
         boolean any = pr.channelCatchUp(pr.activeSlot());
         for (org.communitycomms.app.msg.MessageCenter mc : watchMessages) any |= mc.slot >= 0 && pr.channelCatchUp(mc.slot);
@@ -1495,7 +1655,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
             return;
         }
         try {
-            final android.media.ToneGenerator tg = new android.media.ToneGenerator(org.communitycomms.app.audio.AudioLevels.voiceStream, 90);
+            final android.media.ToneGenerator tg = new android.media.ToneGenerator(org.communitycomms.app.audio.AudioLevels.playStream(false), 90);
             tg.startTone(tone, 600);
             main.postDelayed(new Runnable() {
                 @Override
@@ -1615,7 +1775,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         Log.i(TAG, "say: " + text);
         if (!ttsReady || curStatus == RadioEngine.STATUS_STEALTH) return; // stealth: nothing spoken
         java.util.HashMap<String, String> p = new java.util.HashMap<String, String>();
-        p.put(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(org.communitycomms.app.audio.AudioLevels.voiceStream));
+        p.put(android.speech.tts.TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(org.communitycomms.app.audio.AudioLevels.playStream(false)));
         tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, p);
     }
 
@@ -1699,6 +1859,8 @@ public final class RadioService extends Service implements RadioEngine.Listener 
                 @Override
                 public void run() {
                     RadioEngine e = engine;
+                    // A private voice message: opened for this phone, never shown as a file.
+                    if (messages != null && messages.takePrivateFile(in, e == null ? 0 : e.channelTag())) return;
                     if (voiceCatchUp(in)) return;
                     org.communitycomms.app.msg.MessageLog.Entry m = new org.communitycomms.app.msg.MessageLog.Entry();
                     m.id = fileKey(in.sender, in.id);
@@ -1781,6 +1943,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
     public void onCreate() {
         super.onCreate();
         watchScreen();
+        watchOutputs(true); // headphones in / out: stealth on silent follows at once
         instance = this;
         if (android.os.Build.VERSION.SDK_INT >= 22) UdpLink.binder = wifiBinder(this);
         UdpLink.bridgeLans = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("bridgeLans", false);
@@ -1911,6 +2074,8 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         BrowserScreen.stop();
         ReolinkMonitor.release("bg");
         BatteryMonitor.release("bg");
+        watchOutputs(false);
+        main.removeCallbacks(recheckQuiet);
         unregisterReceiver(screenWatch);
         try {
             unregisterReceiver(powerWatch);
@@ -3182,6 +3347,7 @@ public final class RadioService extends Service implements RadioEngine.Listener 
             c.stop();
         }
         RadioEngine e = engine;
+        PrivateCall.onLeave(e); // ends a private call (tells the other phone) before going off air
         engine = null;
         if (e != null) e.stop();
         return c != null || e != null;
@@ -3745,6 +3911,42 @@ public final class RadioService extends Service implements RadioEngine.Listener 
         else bt.stop();
         if (on) mediaButtons.start(this);
         else mediaButtons.stop(this);
+        commOn = on;
+        if (on) updateMediaRoute();
+        else org.communitycomms.app.audio.AudioLevels.mediaRoute = false;
+    }
+
+    /** On air with the in-call audio set up (setCommunicationAudio). */
+    private boolean commOn;
+
+    /**
+     * Music-only Bluetooth headphones (no call link, no wired headset, "Loudspeaker always" not chosen):
+     * voice goes over the media path (normal audio mode, media stream) so it plays in them; the phone's
+     * microphone is still used, and PTT is the screen or a secondary button. Otherwise the in-call path
+     * as before (a Bluetooth headset's call link is preferred whenever there is one).
+     */
+    @SuppressWarnings("deprecation")
+    private void updateMediaRoute() {
+        if (!commOn || org.communitycomms.app.audio.AudioLevels.tv) return;
+        AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        boolean want = org.communitycomms.app.audio.AudioRoute.out(this) != org.communitycomms.app.audio.AudioRoute.OUT_SPEAKER
+                && !am.isWiredHeadsetOn() && !am.isBluetoothScoOn() && !bt.scoExpected()
+                && org.communitycomms.app.audio.AudioRoute.musicHeadphones(am);
+        if (want == org.communitycomms.app.audio.AudioLevels.mediaRoute) return;
+        Log.i(TAG, "voice over " + (want ? "media (Bluetooth music headphones)" : "the in-call path"));
+        try {
+            if (want) {
+                am.setSpeakerphoneOn(false);
+                am.setMode(AudioManager.MODE_NORMAL);
+            } else {
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                am.setSpeakerphoneOn(org.communitycomms.app.audio.AudioRoute.wantSpeaker(this, am, am.isWiredHeadsetOn()));
+            }
+        } catch (RuntimeException ex) {
+            Log.w(TAG, "audio mode change failed", ex);
+        }
+        org.communitycomms.app.audio.AudioLevels.mediaRoute = want; // the mixer moves to the matching stream
     }
 
     private final MediaButtons mediaButtons = new MediaButtons();

@@ -345,8 +345,17 @@ public final class RadioEngine {
         public long missionUntilMs;
         /** From their presence (flag bit 3): an Echo Test station (mesh testing). Never echoed, never answered. */
         public boolean echo;
+        /** From their presence (flag bit 6): a team cache server (the YCC server's cache service), not a person. Its
+         *  LAN storage address (the server the phones' Team cache uses) or "" when it gave none, and whether that
+         *  server wants the phones' login. */
+        public boolean teamCacheStation;
+        public String cacheUrl = "";
+        public boolean cacheLogin;
         /** Their last position came through a YCC relay (channel link): its hop count, or 0 when sent directly. */
         public int locHops;
+        /** From their position (flag bits 2 and 3): 1 = their phone uploads its own items to the team cache, 0 = it
+         *  does not (team phones upload for it), -1 = their app is too old to say. */
+        public int teamCache = -1;
         /** From their presence (flag bits 4 and 5): in a conference call, and muted in it. Older apps never set them. */
         public boolean inConf, confMuted;
 
@@ -665,6 +674,52 @@ public final class RadioEngine {
         return crypto.channelTag;
     }
 
+    /** Team cache file (TeamCache): this channel's keys, for a private channel on air only (not Public / signed / watched). */
+    public ChannelCrypto cacheCrypto() {
+        return listenKey == null && !publicLike && !monitorMode ? crypto : null;
+    }
+
+    /**
+     * Team cache file: someone's last advertised position, read from the LAN storage. Shown on maps like a position
+     * they sent (heard at the time of the fix, so they are not listed as on air now). Ignored when this phone already
+     * has a newer position for that callsign, or the callsign is this phone's own.
+     */
+    public boolean putCachedPosition(String name, double lat, double lon, float acc, long fixTime, String w3w, int icon) {
+        long now = System.currentTimeMillis();
+        if (name.length() == 0 || name.equalsIgnoreCase(callsign) || fixTime > now + 60000 || now - fixTime > 24 * 3600000L) return false;
+        synchronized (stations) {
+            for (Station s : stations.values()) {
+                if (!s.name.equals(name)) continue;
+                if (!Double.isNaN(s.lat) && s.fixTimeMs >= fixTime) return false;
+                if (now - s.lastSeenMs < 120000 || s.lastSeenMs > fixTime) { // heard live: only the position changes
+                    s.lat = lat;
+                    s.lon = lon;
+                    s.accuracy = acc;
+                    s.fixTimeMs = fixTime;
+                    s.w3w = w3w;
+                    s.icon = icon;
+                    listener.onRosterChanged();
+                    return true;
+                }
+            }
+            java.util.Iterator<Station> it = stations.values().iterator();
+            while (it.hasNext()) if (it.next().name.equals(name)) it.remove();
+            Station s = new Station(idFor(name) ^ 0x7EAC4EL);
+            s.name = name;
+            s.lastSeenMs = fixTime;
+            s.lat = lat;
+            s.lon = lon;
+            s.accuracy = acc;
+            s.fixTimeMs = fixTime;
+            s.w3w = w3w;
+            s.icon = icon;
+            s.locHops = 2;
+            stations.put(s.id, s);
+        }
+        listener.onRosterChanged();
+        return true;
+    }
+
     /** A report for leaders: unsigned, so a listen-key phone can send it, and sealed so only leaders can read it. */
     public void sendUp(byte[] sealed) {
         UdpLink l = link != null ? link : sendVia == null ? null : sendVia.link;
@@ -847,7 +902,7 @@ public final class RadioEngine {
             synchronized (recording) {
                 recording.clear();
             }
-            toneLeft = startTone ? TONE_FRAMES : 0;
+            toneLeft = startTone && voicemail == null ? TONE_FRAMES : 0;
             tonePhase = 0;
             micToAir = true;
             PowerMode.pttUsed(); PowerMode.lastVoiceMs = System.currentTimeMillis();
@@ -856,6 +911,11 @@ public final class RadioEngine {
         } else {
             micToAir = false;
             if (gunshot == null) capture.stop();
+            if (voicemail != null) { // a voice message was recorded: nothing went on air, nothing to end
+                transmitting = false;
+                listener.onTransmitChanged(false);
+                return;
+            }
             if (onlyOn != null) {
                 // One-touch PTT on a listened channel: not this channel's recording, resend or history.
                 endTransmission(false);
@@ -966,6 +1026,12 @@ public final class RadioEngine {
     public static final String CONF_TARGET = "#CONF";
     /** This phone is in a conference call: send to CONF_TARGET, and play (never record) what is sent to it. */
     public static volatile boolean confOn;
+    /** A private call is on (PrivateCall): voice goes as TYPE_PVOICE under its key, and only the peer's is played. */
+    public static volatile PrivateCall.Link privLink;
+    /** During a private call, channel voice plays quietly instead of being muted (it is saved to Chat when muted). */
+    public static volatile boolean privQuiet;
+    /** Recording a private voice message: PTT fills this instead of going on air (null = normal). */
+    public volatile List<byte[]> voicemail;
 
     /** Start-of-talk tone (Settings): the first frames of each transmission carry a short beep. */
     public static volatile boolean startTone;
@@ -1086,6 +1152,28 @@ public final class RadioEngine {
         int off = p.length - enc;
         putTx(p, off - 4, txId);
         encoder.encode(pcm, samples, p, off);
+        List<byte[]> vm = voicemail;
+        if (vm != null) { // a private voice message: kept here, never on air (60 s at most)
+            if (vm.size() < 1500) vm.add(java.util.Arrays.copyOfRange(p, off, off + enc));
+            return;
+        }
+        PrivateCall.Link pl = privLink;
+        if (pl != null) { // private call: sealed again with the call's key, never recorded or mirrored
+            try {
+                byte[] in = new byte[4 + enc];
+                putTx(in, 0, txId);
+                System.arraycopy(p, off, in, 4, enc);
+                byte[] sealed = Packet.seal(pl.crypto, Packet.TYPE_VOICE, myId, pl.nextSeq(), in, in.length);
+                byte[] q = namePayload(4 + sealed.length);
+                int qo = q.length - 4 - sealed.length;
+                putTx(q, qo, pl.callId);
+                System.arraycopy(sealed, 0, q, qo + 4, sealed.length);
+                send(Packet.TYPE_PVOICE, q, q.length);
+            } catch (java.security.GeneralSecurityException e) {
+                Log.w(TAG, "private voice", e);
+            }
+            return;
+        }
         boolean conf = confOn;
         String to = conf ? CONF_TARGET : voiceTarget; // conference call: only phones in the call play it
         RadioEngine only = conf ? null : onlyOn;
@@ -1264,11 +1352,13 @@ public final class RadioEngine {
         int wl = Math.min(words.length, 100);
         long age = Math.max(0, System.currentTimeMillis() - fixTime);
         // One byte appended (2026-10-25): the icon others see me as (255 = none). Older phones ignore it.
-        // And a flags byte after it (2026-10-27): bit 0 = a fake GPS position.
+        // And a flags byte after it (2026-10-27): bit 0 = a fake GPS position. Bit 2 (2026-12-08) = bit 3 says whether
+        // this phone uploads its own items to the team cache (else team phones upload them for it).
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(29 + wl + 2);
         b.putDouble(lat).putDouble(lon).putFloat(accuracy).putLong(age).put((byte) wl).put(words, 0, wl);
         b.put((byte) (myIcon < 0 ? 255 : myIcon));
-        b.put((byte) (org.communitycomms.app.geo.FakeGps.location() != null ? 1 : 0));
+        b.put((byte) ((org.communitycomms.app.geo.FakeGps.location() != null ? 1 : 0)
+                | (org.communitycomms.app.msg.FileCache.ownUploads ? 0x0C : 0x04)));
         byte[] body = b.array();
         byte[] p = namePayload(body.length);
         System.arraycopy(body, 0, p, p.length - body.length, body.length);
@@ -1546,8 +1636,22 @@ public final class RadioEngine {
         if (me != null && me.equalsIgnoreCase(name) && ownAddress(from)) return;
         RxHook hook = rxHook;
         if (hook != null) hook.onPacket(this, p.sender, name, p.type, p.seq, from);
-        boolean confRx = false;
-        if (p.type == Packet.TYPE_VOICE_TO) {
+        boolean confRx = false, privRx = false;
+        if (p.type == Packet.TYPE_PVOICE) {
+            // Private call voice: only the phone in that call with this sender can open it; for it, ordinary voice.
+            PrivateCall.Link pl = privLink;
+            int o = 1 + nl;
+            if (pl == null || p.payload.length < o + 4 + 30 || getTx(p.payload, o) != pl.callId || !name.equalsIgnoreCase(pl.peer)) return;
+            Packet in = Packet.open(pl.crypto, java.util.Arrays.copyOfRange(p.payload, o + 4, p.payload.length), p.payload.length - o - 4);
+            if (in == null || in.type != Packet.TYPE_VOICE || in.sender != p.sender || in.payload.length < 4 + 3) return;
+            byte[] v = new byte[o + in.payload.length];
+            System.arraycopy(p.payload, 0, v, 0, o);
+            System.arraycopy(in.payload, 0, v, o, in.payload.length);
+            p.payload = v;
+            p.type = Packet.TYPE_VOICE;
+            privRx = true;
+            PrivateCall.heard();
+        } else if (p.type == Packet.TYPE_VOICE_TO) {
             // Voice for one callsign (intercom): others drop it; for us it becomes ordinary voice.
             int o = 1 + nl + 4;
             if (p.payload.length < o + 1) return;
@@ -1627,6 +1731,20 @@ public final class RadioEngine {
                     }
                     if ((mu > 0) != (s.missionUntilMs > now)) changed = true;
                     s.missionUntilMs = mu;
+                    boolean tc = (fl & 64) != 0;
+                    if (tc != s.teamCacheStation) changed = true;
+                    s.teamCacheStation = tc;
+                    if (tc) { // urlLen(1) url loginNeeded(1), after missionLeft when that is there
+                        int o = off + 4 + ((fl & 2) != 0 ? 2 : 0);
+                        if (p.payload.length > o) {
+                            int ul = p.payload[o] & 0xff;
+                            if (p.payload.length >= o + 1 + ul) {
+                                String u = new String(p.payload, o + 1, ul, UTF8);
+                                s.cacheUrl = u.startsWith("http://") || u.startsWith("https://") ? u : "";
+                                s.cacheLogin = p.payload.length > o + 1 + ul && (p.payload[o + 1 + ul] & 1) != 0;
+                            }
+                        }
+                    }
                 }
             } else if (p.type == Packet.TYPE_VOICE && p.payload.length - off >= 7 && s.hasEnded
                     && getTx(p.payload, off) == s.endedTx) {
@@ -1672,6 +1790,8 @@ public final class RadioEngine {
                     // Relayed by a YCC phone (channel link): flag bit1, then the hop count it carried.
                     boolean relayedLoc = p.payload.length > io + 1 && (p.payload[io + 1] & 2) != 0;
                     s.locHops = relayedLoc ? (p.payload.length > io + 2 ? Math.max(2, p.payload[io + 2] & 0xff) : 2) : 0;
+                    if (!relayedLoc && p.payload.length > io + 1 && (p.payload[io + 1] & 4) != 0)
+                        s.teamCache = (p.payload[io + 1] & 8) != 0 ? 1 : 0;
                     changed = true;
                     locTaken = s;
                 }
@@ -1697,8 +1817,15 @@ public final class RadioEngine {
             if (p.payload.length - off >= 3) {
                 ImaAdpcm.decode(p.payload, off, p.payload.length - off, pcm);
                 Mixer mx = mixer;
-                if (mx != null) mx.push(p.sender, p.seq, pcm);
-                if (!confRx) { // a conference call is only played: never recorded, tapped or relayed on
+                boolean inPrivate = privLink != null && !privRx;
+                if (inPrivate && privQuiet) { // in a private call: other channel voice quietly (or muted, below)
+                    short[] q = new short[pcm.length];
+                    for (int i = 0; i < pcm.length; i++) q[i] = (short) (pcm[i] / 4);
+                    if (mx != null) mx.push(p.sender, p.seq, q);
+                } else if (mx != null && !inPrivate) {
+                    mx.push(p.sender, p.seq, pcm);
+                }
+                if (!confRx && !privRx) { // a conference or private call is only played: never recorded, tapped or relayed on
                     VoiceRecorder r = recorder;
                     if (r != null) r.frame(p.sender, name, p.seq, pcm, voiceId(p.sender, getTx(p.payload, 1 + nl)));
                     VoiceTap vt = voiceTap;
