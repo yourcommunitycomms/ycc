@@ -188,6 +188,8 @@
         <activity android:name=".ReportUpActivity" android:exported="false" />
         <activity android:name=".RelayAdminActivity" android:exported="false" />
         <activity android:name=".MeshControllerActivity" android:exported="false" />
+        <activity android:name=".omt.OmtActivity" android:exported="false" />
+        <activity android:name=".omt.MeshCtlActivity" android:exported="false" />
         <activity android:name=".MeshTestingActivity" android:exported="false" android:windowSoftInputMode="stateHidden" />
         <activity android:name=".BrowserScreenActivity" android:exported="false" android:windowSoftInputMode="stateHidden" />
         <activity android:name=".MeshRadioActivity" android:exported="false" />

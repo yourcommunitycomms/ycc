@@ -124,7 +124,7 @@ public final class MeshRadioActivity extends Activity {
             button(r, "Mesh admin…", new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    startActivity(new Intent(MeshRadioActivity.this, MeshControllerActivity.class));
+                    startActivity(new Intent(MeshRadioActivity.this, org.communitycomms.app.omt.OmtActivity.class).putExtra(org.communitycomms.app.omt.OmtActivity.EXTRA_TAB, 1));
                 }
             });
         }

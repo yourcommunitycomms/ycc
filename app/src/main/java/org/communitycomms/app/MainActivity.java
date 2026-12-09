@@ -1885,9 +1885,9 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         menu.add(0, MENU_CAST, 5, "Cast screen to TV");
         menu.add(0, MENU_CALENDAR, 2, "Calendar and notes");
         menu.add(0, MENU_RELAY_ADMIN, 6, "Relay admin");
-        menu.add(0, MENU_MESHCTL, 6, "Mesh controller (OpenMANET)");
+        menu.add(0, MENU_MESHCTL, 6, "OpenMANET mesh (nodes, Change the mesh)");
         menu.add(0, MENU_BLUETTI, 2, "Battery power");
-        menu.add(0, MENU_GATEWAY, 6, "OpenMANET internet gateway");
+        menu.add(0, MENU_GATEWAY, 6, "OpenMANET node (connect, DHCP, gateway, DNS)");
         menu.add(0, MENU_EXIT, 10, "Exit (go off air and close)");
         menu.add(0, MENU_MORE, 8, "Feature menus…");
         AnchorButton.add(this, menu); // shows while plugged in (or anchored): one tap sets or clears Anchored
@@ -2389,7 +2389,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
                 {"Cameras and power", MENU_VIDEOS, "Video feed", MENU_BLUETTI, "Battery power", MENU_CAST, "Cast screen to TV"},
                 {"Codes", MENU_DRYAD, "DRYAD sheets", "pigpen", "Pigpen", "enigma", "Enigma / CW (Morse)", "challenge", "Challenge and response"},
                 {"Network", "cloud", "Cloud group", MENU_RELAY_ADMIN, "Relay admin (Cloud Server)", MENU_OPENMANET, "OpenMANET node (browser)",
-                        MENU_MESHCTL, "Mesh controller (OpenMANET channel, mesh name)", MENU_GATEWAY, "OpenMANET internet gateway", MENU_NOMAD, "Project NOMAD (local AI, library)",
+                        MENU_MESHCTL, "OpenMANET mesh (nodes, Change the mesh: channel, mesh name, gateway)", MENU_GATEWAY, "OpenMANET node (connect, DHCP gateway, DNS servers)", MENU_NOMAD, "Project NOMAD (local AI, library)",
                         "meshradio", "OpenMANET Mesh (my node's neighbours and signal)", "meshtest", "Mesh testing (test audio, Echo Test, Map mesh, walk)"},
                 {"Tools", "tools", "Tools (QR codes, open in browser)", "scan", "Scan a QR code"},
                 {"Screen", MENU_BLACKOUT, "Blackout screen", MENU_RED, LightDiscipline.redMode(this) ? "Red light mode: on (tap for off)" : "Red light mode"}};
@@ -3136,7 +3136,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         } else if (id == MENU_TV) {
             startActivity(new Intent(this, TvActivity.class));
         } else if (id == MENU_GATEWAY) {
-            startActivity(new Intent(this, GatewayActivity.class));
+            startActivity(new Intent(this, org.communitycomms.app.omt.OmtActivity.class).putExtra(org.communitycomms.app.omt.OmtActivity.EXTRA_TAB, 0));
         } else if (id == MENU_INTERCOM) {
             IntercomActivity.showFullRadio = false;
             startActivity(new Intent(this, IntercomActivity.class));
@@ -3158,7 +3158,7 @@ public final class MainActivity extends Activity implements RadioService.Ui {
         } else if (id == MENU_RELAY_ADMIN) {
             startActivity(new Intent(this, RelayAdminActivity.class));
         } else if (id == MENU_MESHCTL) {
-            startActivity(new Intent(this, MeshControllerActivity.class));
+            startActivity(new Intent(this, org.communitycomms.app.omt.OmtActivity.class).putExtra(org.communitycomms.app.omt.OmtActivity.EXTRA_TAB, 1));
         } else if (id == MENU_MESHRADIO) {
             MeshRadioActivity.open(this);
         } else if (id == MENU_CAST) {
